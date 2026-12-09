@@ -1,0 +1,5 @@
+{
+  "name": "studybuddy",
+  "private": true,
+  "workspaces": ["client", "server", "core"]
+}

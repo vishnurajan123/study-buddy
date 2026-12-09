@@ -1,0 +1,178 @@
+# Study Buddy: every file and what it is for
+
+A guide for someone coming from React Native. Terms are explained before they are used. Last updated 2026-12-09 (end of Phase 0 setup).
+
+## 1. The big picture
+
+The app has three parts, each in its own folder:
+
+| Folder | What it is | React Native comparison |
+| --- | --- | --- |
+| `client/` | The website the student sees (Next.js) | Your RN app's screens |
+| `server/` | The API: a program that answers HTTP requests and talks to the database (NestJS) | The backend your RN app called with `fetch` |
+| `core/` | Code both of them share: data shapes and validation | A shared `types/` folder, but used by two apps |
+
+The repo is a **workspace** (also called a monorepo): one repo, several packages, installed and run by **Bun**. Bun does the jobs of npm (installing packages) and Node (running JavaScript and TypeScript). The layout is the same as `D:\learning\helpdesk`.
+
+What happens when the home page loads:
+
+```
+Browser -> client (Next.js, :3000) -> GET http://localhost:3001/api/health -> server (NestJS)
+                                    <- {"status":"ok",...}  checked with the schema in core
+```
+
+## 2. Root folder: workspace-wide settings
+
+| File | What it is for | Do you edit it? |
+| --- | --- | --- |
+| `package.json` | Marks the folder as a Bun workspace: `"workspaces": ["client","server","core"]` | Rarely |
+| `bunfig.toml` | Bun settings. `linker = "hoisted"` puts every dependency in one `node_modules` at the root, like helpdesk | No |
+| `bun.lock` | **Lockfile**: the exact version of every installed package, so every machine and CI installs the same thing. Bun writes it | Never by hand; commit it |
+| `node_modules/` | Installed packages. Created by `bun install` | Never; not committed |
+| `.gitignore` | Files git must not track: `node_modules`, `.next`, `.env` (secrets), caches | Sometimes |
+| `.gitattributes` | Makes git store files with Linux line endings (LF), so Windows CRLF does not create noisy diffs | No |
+| `.editorconfig` | Tells your editor: 2-space indent, LF line endings, UTF-8 | No |
+| `docker-compose.yml` | Starts **Redis** in Docker (`docker compose up -d`). Redis is a fast in-memory store that the job queue (BullMQ, Phase 3) needs. Postgres is not here because it is installed on your machine | When adding services |
+| `.github/workflows/ci.yml` | **CI** (Continuous Integration): on every push to GitHub, a GitHub server installs, typechecks, lints and tests the code. Like EAS Build running checks | Occasionally |
+| `README.md` | How to set up and run the project, for humans | Yes, as things change |
+| `CLAUDE.md` | Project notes Claude reads at the start of each session | Yes, as things change |
+| `docs/project-files.md` | This file | When files are added or removed |
+| `Study-Buddy-SRS-and-Implementation-Plan.md` | Your spec and 12-week plan | Yours |
+
+## 3. `core/`: shared code
+
+| File | What it is for |
+| --- | --- |
+| `core/package.json` | Names the package `core`. `"exports": {".": "./src/index.ts"}` means `import ... from 'core'` loads that file. Depends on `zod` |
+| `core/tsconfig.json` | TypeScript settings. `noEmit` means "only type-check, never produce .js files": both apps read the `.ts` source directly, so there is no build step |
+| `core/src/index.ts` | The front door. Everything shared is re-exported here; always import from `'core'`, never from a file inside it |
+| `core/src/health.ts` | The first shared **Zod schema**, `healthResponseSchema` |
+
+A Zod schema describes a data shape and can check data against it at runtime (you may know Zod from React Hook Form):
+
+```ts
+z.object({ status: z.literal('ok'), service: z.string(), time: z.string() })
+```
+
+The server uses its type (`HealthResponse`) to promise what it returns; the client uses the schema to check what actually arrived. One definition, so the two apps cannot drift apart.
+
+`client` and `server` depend on it with `"core": "workspace:*"`, meaning "use the local folder, not something from the npm registry".
+
+## 4. `server/`: the NestJS API
+
+Four NestJS ideas first:
+
+- **Module**: a box that groups related code. `AppModule` is the root box; later you add `AuthModule`, `DocumentsModule` and so on.
+- **Controller**: maps URLs to functions. `@Get('health')` means "a GET request to `/health` calls this method".
+- **Service**: where the real logic lives. Controllers stay thin and call services.
+- **Dependency injection (DI)**: you never write `new AppService()`. You declare `constructor(private appService: AppService)` and Nest creates the service and passes it in. Like React Context, but for server classes.
+
+The `@Something` lines are **decorators**: labels Nest reads to learn what each class or method is.
+
+### Source code (you will edit these)
+
+| File | What it is for |
+| --- | --- |
+| `src/main.ts` | **Entry point**, the first file that runs. Creates the app, puts every route under `/api`, enables CORS for `localhost:3000`, listens on port 3001 |
+| `src/app.module.ts` | Root module. Imports `ConfigModule` (loads `server/.env`), registers the controller and service |
+| `src/app.controller.ts` | Routes: `GET /api` returns the hello text, `GET /api/health` returns the health object |
+| `src/app.service.ts` | The logic those routes call |
+| `src/db/schema.ts` | Empty for now. In Phase 1 your **Drizzle** table definitions (users, documents) go here. Drizzle is the library that turns TypeScript into SQL |
+| `src/db/ping.ts` | Small script (`bun run db:ping`) that connects to Postgres and prints its version, to prove `DATABASE_URL` is right |
+
+**CORS** is the browser rule that blocks a page on one origin (`localhost:3000`) from calling another (`localhost:3001`) unless the server allows it. RN apps never hit it because they are not browsers.
+
+### Tests
+
+| File | What it is for |
+| --- | --- |
+| `src/app.controller.spec.ts` | **Unit test**: builds just the controller and service and checks their return values. Fast. `bun run test` |
+| `test/app.e2e-spec.ts` | **End-to-end test**: boots the whole app and sends a real HTTP request with Supertest. `bun run test:e2e` |
+| `vitest.config.ts` | Settings for **Vitest**, the test runner (same API as Jest). `globals: true` lets you skip importing `describe`/`it`/`expect`. The scripts pick the folder: `vitest run src` for unit tests, `vitest run test` for e2e |
+
+### Config
+
+| File | What it is for |
+| --- | --- |
+| `package.json` | Server dependencies and scripts. `dev` = `bun --watch src/main.ts`: Bun runs the TypeScript directly and restarts when you save |
+| `tsconfig.json` | TypeScript settings. `experimentalDecorators` + `emitDecoratorMetadata` are required for Nest's decorators and DI. `noEmit`: Bun runs the `.ts`, no build step |
+| `.env` | **Environment variables**: settings and secrets kept out of code (DB password, port). Gitignored; never commit it |
+| `.env.example` | Committed template listing the variables `.env` needs, without real values |
+| `drizzle.config.ts` | Tells `drizzle-kit` where the schema is and where to write **migrations** (versioned SQL files that change the database step by step). Used from Phase 1 |
+| `nest-cli.json` | Used by `bunx nest g module users`, which generates module/controller/service files for you |
+| `.oxlintrc.json` | Settings for **oxlint**, a fast linter (spots bugs and bad patterns). One useful rule: it flags `await`s you forgot |
+| `AGENTS.md` / `CLAUDE.md` | Notes for AI coding assistants about this NestJS version, from the Nest scaffold (edited for Bun). `CLAUDE.md` just points to `AGENTS.md` |
+
+## 5. `client/`: the Next.js website
+
+Two Next.js ideas first:
+
+- **App Router (file-based routing)**: a folder under `src/app/` is a URL, and `page.tsx` inside it is the screen. Same idea as Expo Router.
+- **Server Components**: by default components run on the server, not in the browser. They can `await fetch(...)` directly, and only the finished HTML goes to the browser. A component that needs `useState` or click handlers must start with `'use client'`.
+
+### Source code (you will edit these)
+
+| File | What it is for |
+| --- | --- |
+| `src/app/layout.tsx` | The shell around every page: `<html>`, `<body>`, fonts, page title. Wraps every page in `<QueryProvider>`. Like a root `_layout.tsx` in Expo Router |
+| `src/app/page.tsx` | The home page (`/`). A Server Component that renders the heading and `<ApiStatus />` |
+| `src/app/globals.css` | Global CSS. `@import "tailwindcss"` turns on Tailwind (the same class names as NativeWind) |
+| `src/app/favicon.ico` | The browser-tab icon |
+| `src/components/home/api-status.tsx` | Client Component (`'use client'`) for the home page. Calls `useHealth()` and shows "Checking API...", green "API ok" or red "API down: <reason>", plus a "Check again" button. UI only, no fetch code |
+| `src/components/providers/query-provider.tsx` | Client Component that gives TanStack Query to everything inside it, and adds the React Query Devtools panel (development only) |
+| `src/services/api.ts` | `API_URL`; `api`, the shared **axios** instance (`baseURL` = `<API_URL>/api`); `getErrorMessage(err)`, which turns any failed request into a message for the UI (prefers NestJS's `message`) |
+| `src/services/health.ts` | `getHealth()`: `api.get('/health')`, checks the reply with the `core` schema, returns the data or **throws** |
+| `src/hooks/queries/use-health.ts` | `useHealth()`: a TanStack Query hook (`useQuery`, key `['health']`) around `getHealth()` |
+| `src/hooks/mutations/` | For `useMutation` hooks (create, update, delete). Empty for now (`.gitkeep` only keeps the folder in git) |
+| `src/lib/query-client.ts` | `getQueryClient()`: creates the TanStack `QueryClient` with shared defaults (1 minute fresh, retry network/5xx errors twice, never retry 4xx) |
+
+**axios** is an HTTP client, an alternative to `fetch`. It turns JSON for you, throws on any 4xx/5xx status (with `fetch` you check `res.ok` yourself), and one shared instance holds the base URL (later also the auth token).
+
+**TanStack Query** is the same library you may know from React Native. It stores the result of each API call in a cache under a **query key** (`['health']`), and handles loading/error state, retries, and refetching when the tab regains focus. Components ask for data with a hook; they never store API results in `useState`.
+
+How a request flows:
+
+```
+ApiStatus (component)  ->  useHealth() (hook)  ->  getHealth() (service)  ->  api.get (axios)  ->  NestJS
+   shows the state          caching, retries          the API call + Zod check    base URL, errors
+```
+
+How `src/` is split:
+
+- `app/`: only route files (`page.tsx`, `layout.tsx` and the other special names).
+- `components/<page>/`: UI, one folder per page (`home/` for `app/page.tsx`). `components/providers/` holds app-wide wrappers.
+- `services/`: every call to the NestJS API, one file per area (`health.ts`, later `auth.ts`, `documents.ts`). Plain async functions that throw on failure. Server Components can call them directly.
+- `hooks/`: custom hooks. A hook is a function named `use...` that calls other hooks (`useState`, `useQuery`). Hooks only run in Client Components (files starting with `'use client'`).
+  - `hooks/queries/`: **reading** data with `useQuery` (`useHealth`, later `useDocuments`, `useCards`). Runs on its own when the component shows, caches the result.
+  - `hooks/mutations/`: **changing** data with `useMutation` (later `useLogin`, `useUploadDocument`, `useDeleteCard`). Runs only when you call `mutate()`, e.g. on a button click or form submit; afterwards it usually tells the matching query to refetch.
+- `lib/`: app setup that is neither UI nor an API call (the query client).
+
+Import with the `@/` alias: `import { useHealth } from '@/hooks/queries/use-health'`.
+
+**Why `getQueryClient()` has two branches:** Next.js also renders Client Components once on the server. On the server it makes a new client for every request, so one user's cached data can never reach another user. In the browser it reuses one client, so the cache survives moving between pages.
+
+### Config
+
+| File | What it is for |
+| --- | --- |
+| `package.json` | Client dependencies and scripts: `dev`, `build`, `lint`, `typecheck` |
+| `next.config.ts` | Next.js settings. `transpilePackages: ['core']` lets Next compile `core`'s raw TypeScript. `cacheComponents` turns on the new caching and streaming model |
+| `tsconfig.json` | TypeScript settings. `"@/*"` alias: `@/components/x` means `src/components/x` |
+| `.oxlintrc.json` | oxlint settings with the React, Next.js and accessibility (jsx-a11y) rule sets. Example: it warns when you use `<img>` instead of Next's `<Image>`, or forget `alt` text |
+| `next-env.d.ts` | Generated by Next so TypeScript understands Next-specific types. Do not edit |
+| `tsconfig.tsbuildinfo` | TypeScript's cache to speed up type-checking. Generated, gitignored |
+| `.env` / `.env.example` | `NEXT_PUBLIC_API_URL`, the API address. Anything prefixed `NEXT_PUBLIC_` is visible in the browser: never put a secret there |
+| `AGENTS.md` | Next.js's note for AI assistants: this version is newer than their training, read `node_modules/next/dist/docs` |
+| `.next/` (folder) | Next's build and dev output. Generated, gitignored |
+
+## 6. Which files you will actually touch
+
+- **Day to day:** `server/src/**`, `client/src/**`, `core/src/**`, `server/.env`, `client/.env`
+- **Sometimes:** each `package.json` (through `bun add`), `docker-compose.yml`, `README.md`, this file
+- **Almost never:** the `tsconfig.json` files, `.oxlintrc.json` files, `bunfig.toml`, `.editorconfig`, `.gitattributes`, `nest-cli.json`
+- **Never by hand:** `bun.lock`, `node_modules/`, `.next/`, `next-env.d.ts`, `*.tsbuildinfo`
+
+## 7. Tool versions and why
+
+- **TypeScript `~7.0.2` in every package**, the same as helpdesk. One compiler version means the same code is checked the same way everywhere.
+- **oxlint instead of ESLint in both apps.** ESLint needs `typescript-eslint` to read TypeScript, and that does not support TypeScript 7.0 yet (it supports below 6.1, or the 7.1 beta). helpdesk also lints its client with oxlint.

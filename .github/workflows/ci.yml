@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: |
+          (cd core && bun run typecheck)
+          (cd server && bun run typecheck)
+          (cd client && bun run typecheck)
+      - name: Lint
+        run: |
+          (cd server && bun run lint)
+          (cd client && bun run lint)
+      - name: Test
+        run: cd server && bun run test

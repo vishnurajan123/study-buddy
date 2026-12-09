@@ -1,0 +1,4 @@
+[install]
+# One shared node_modules at the root (same as helpdesk).
+# A new Bun workspace would otherwise default to the stricter "isolated" linker.
+linker = "hoisted"
