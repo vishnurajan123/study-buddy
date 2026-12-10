@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { MaskIcon as NavIcon } from '@/components/ui/mask-icon';
 
 // The sidebar links, styled like the Figma "Nav item" (Default / Active).
 type NavItem = {
@@ -19,14 +20,6 @@ const NAV: NavItem[] = [
   { label: 'Documents', href: '/documents', icon: '/icons/docs.svg' },
 ];
 
-// The Figma icon used as a CSS mask: the SVG supplies only the shape, and the colour comes from
-// the text colour (bg-current), so one file serves every state: grey, blue when active, faded
-// when disabled. (The SVGs exported from Figma mix ink and grey strokes, which a plain <img>
-// would show as-is.)
-function NavIcon({ src, className = '' }: { src: string; className?: string }) {
-  const mask = `url(${src}) center / contain no-repeat`;
-  return <span aria-hidden className={`size-5 shrink-0 bg-current ${className}`} style={{ mask, WebkitMask: mask }} />;
-}
 
 const ROW = 'flex h-10 shrink-0 items-center gap-3 rounded-md px-3 text-body whitespace-nowrap';
 

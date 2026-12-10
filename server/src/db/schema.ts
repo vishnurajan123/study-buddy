@@ -13,6 +13,9 @@ export const users = pgTable('users', {
 // A Postgres enum: the column can only hold one of these values (FR-5).
 export const documentStatus = pgEnum('document_status', ['processing', 'ready', 'failed']);
 
+// What the document was made from; 'paste' = notes pasted into the app (FR-3).
+export const documentSource = pgEnum('document_source', ['pdf', 'docx', 'txt', 'paste']);
+
 export const documents = pgTable(
   'documents',
   {
@@ -22,7 +25,10 @@ export const documents = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
-    filePath: text('file_path'), // null for pasted notes
+    source: documentSource('source').notNull(),
+    // Where the file is in storage (a key such as '3f2c....pdf', relative to STORAGE_DIR).
+    // Pasted notes are saved as a .txt file too, so processing reads every document the same way.
+    filePath: text('file_path').notNull(),
     pageCount: integer('page_count'), // known only after processing
     status: documentStatus('status').notNull().default('processing'),
     error: text('error'), // why processing failed, shown to the user

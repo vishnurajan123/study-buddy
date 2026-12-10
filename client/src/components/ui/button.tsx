@@ -7,6 +7,7 @@ const VARIANTS = {
   secondary: 'border border-line-strong bg-card text-ink hover:bg-sunken',
   ghost: 'text-pen hover:bg-pen-soft',
   inverse: 'bg-card text-ink hover:bg-paper',
+  danger: 'bg-mark-red text-white hover:bg-mark-red/90', // destructive actions (Delete)
 } as const;
 
 export type ButtonVariant = keyof typeof VARIANTS;

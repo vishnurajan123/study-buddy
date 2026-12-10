@@ -1,0 +1,123 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable, Logger, NotFoundException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { StorageDisk, type StoredUpload } from '@nestjs/storage';
+import { and, desc, eq } from 'drizzle-orm';
+import type { DocumentDto, DocumentSource, PasteNotesInput } from 'core';
+import type { Database } from '../db/db.module.ts';
+import { documents, type Document } from '../db/schema.ts';
+import { SOURCE_BY_TYPE, TEXT_TYPE, WRONG_TYPE_MESSAGE, baseType, titleFromFileName } from './upload.ts';
+
+// Documents: create (upload or paste), list, rename, delete (FR-3, FR-7).
+//
+// Ownership (NFR-9): every query includes `user_id = <the logged-in user>`. Another user's document
+// is answered with 404, exactly like one that does not exist, so ids cannot be probed.
+@Injectable()
+export class DocumentsService {
+  private readonly logger = new Logger(DocumentsService.name);
+
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    // The default disk configured in app.module.ts (StorageModule): files under STORAGE_DIR.
+    private readonly files: StorageDisk,
+  ) {}
+
+  async list(userId: string): Promise<DocumentDto[]> {
+    const rows = await this.db
+      .select()
+      .from(documents)
+      .where(eq(documents.userId, userId))
+      .orderBy(desc(documents.createdAt));
+    return rows.map(toDocumentDto);
+  }
+
+  async get(userId: string, id: string): Promise<DocumentDto> {
+    const [row] = await this.db.select().from(documents).where(this.owned(userId, id)).limit(1);
+    if (!row) throw new DocumentNotFound();
+    return toDocumentDto(row);
+  }
+
+  // The file is already on disk when this runs: the upload interceptor stored it.
+  async createFromUpload(userId: string, file: StoredUpload, title?: string): Promise<DocumentDto> {
+    const source = SOURCE_BY_TYPE[baseType(file.contentType)];
+    if (!source) {
+      // Cannot happen while upload.ts allows only these types; kept so a change there fails loudly.
+      await this.deleteFile(file.key);
+      throw new UnsupportedMediaTypeException(WRONG_TYPE_MESSAGE);
+    }
+    return this.insert(userId, { title: title ?? titleFromFileName(file.originalname), source, filePath: file.key });
+  }
+
+  // Pasted notes are saved as a .txt file, so processing (step 2) reads every document from storage.
+  async createFromText(userId: string, input: PasteNotesInput): Promise<DocumentDto> {
+    const key = `${randomUUID()}.txt`;
+    await this.files.put(key, input.text, { contentType: TEXT_TYPE });
+    return this.insert(userId, { title: input.title, source: 'paste', filePath: key });
+  }
+
+  async rename(userId: string, id: string, title: string): Promise<DocumentDto> {
+    const [row] = await this.db.update(documents).set({ title }).where(this.owned(userId, id)).returning();
+    if (!row) throw new DocumentNotFound();
+    return toDocumentDto(row);
+  }
+
+  // FR-7: deleting removes all derived data. The database does that with ON DELETE CASCADE
+  // (chunks and topics in later steps); the file we delete ourselves.
+  async remove(userId: string, id: string): Promise<void> {
+    const [row] = await this.db
+      .delete(documents)
+      .where(this.owned(userId, id))
+      .returning({ filePath: documents.filePath });
+    if (!row) throw new DocumentNotFound();
+    // Row first, file second: if deleting the file fails, we are left with an unused file on disk
+    // (harmless) instead of a document whose file is missing (broken).
+    await this.deleteFile(row.filePath);
+  }
+
+  private async insert(userId: string, values: { title: string; source: DocumentSource; filePath: string }) {
+    try {
+      const [row] = await this.db
+        .insert(documents)
+        .values({ userId, ...values })
+        .returning();
+      // Step 2 adds the processing job here (queue: parse, chunk, embed). Until then documents stay 'processing'.
+      return toDocumentDto(row!);
+    } catch (err) {
+      // No row means nothing will ever point at the file: remove it, then report the error.
+      await this.deleteFile(values.filePath);
+      throw err;
+    }
+  }
+
+  private async deleteFile(key: string): Promise<void> {
+    try {
+      await this.files.delete(key);
+    } catch (err) {
+      this.logger.warn(`Could not delete stored file ${key}: ${String(err)}`);
+    }
+  }
+
+  // WHERE id = :id AND user_id = :userId
+  private owned(userId: string, id: string) {
+    return and(eq(documents.id, id), eq(documents.userId, userId));
+  }
+}
+
+class DocumentNotFound extends NotFoundException {
+  constructor() {
+    super('Document not found');
+  }
+}
+
+// The only shape of a document that leaves the server: no owner id, no storage key.
+export function toDocumentDto(row: Document): DocumentDto {
+  return {
+    id: row.id,
+    title: row.title,
+    source: row.source,
+    status: row.status,
+    pageCount: row.pageCount,
+    error: row.error,
+    createdAt: row.createdAt.toISOString(),
+  };
+}

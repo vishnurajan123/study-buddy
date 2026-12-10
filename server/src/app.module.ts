@@ -1,11 +1,14 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { LocalDisk, StorageModule } from '@nestjs/storage';
+import { resolve } from 'node:path';
 import { AppController } from './app.controller.ts';
 import { AppService } from './app.service.ts';
 import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
+import { DocumentsModule } from './documents/documents.module.ts';
 import { UsersModule } from './users/users.module.ts';
 
 // The root module: Nest starts here and builds everything these imports need.
@@ -16,6 +19,18 @@ import { UsersModule } from './users/users.module.ts';
     DbModule, // database connection (global)
     UsersModule,
     AuthModule, // also installs the global auth guard
+    // File storage (global): uploaded documents live on the local disk under STORAGE_DIR
+    // (default server/storage), outside anything a web server serves (NFR-10).
+    // Deployed, this becomes an S3Disk; the code that reads and writes files stays the same.
+    StorageModule.forRootAsync({
+      isGlobal: true,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        default: 'documents',
+        disks: { documents: new LocalDisk({ root: resolve(config.get('STORAGE_DIR', 'storage'), 'documents') }) },
+      }),
+    }),
+    DocumentsModule,
   ],
   controllers: [AppController],
   providers: [

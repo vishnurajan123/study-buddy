@@ -8,3 +8,5 @@ coverage
 !.env.example
 *.log
 .DS_Store
+# uploaded documents (local dev storage)
+server/storage/

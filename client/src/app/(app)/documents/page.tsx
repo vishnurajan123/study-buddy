@@ -2,13 +2,13 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import { DocumentTable } from '@/components/documents/document-table';
 import { DropZone } from '@/components/documents/drop-zone';
-import { Button } from '@/components/ui/button';
+import { UploadButton } from '@/components/documents/upload-button';
 
 export const metadata: Metadata = { title: 'Documents' };
 
 // /documents, from the Figma "04 Documents" screen: header, drop zone, privacy note, table.
-// Phase 2 builds the empty page; uploading and the document list arrive in Phase 3, so the
-// upload buttons are disabled for now.
+// A Server Component: the static parts are plain HTML; the interactive parts (UploadButton,
+// DropZone, DocumentTable) are Client Components inside it.
 export default function DocumentsPage() {
   return (
     <>
@@ -17,12 +17,7 @@ export default function DocumentsPage() {
           <h1 className="font-heading text-h1">Documents</h1>
           <p className="text-ink-secondary">Everything you ask, review and get quizzed on comes from these files.</p>
         </div>
-        <Button disabled title="Uploading arrives in Phase 3">
-          {/* The Figma export of this button's icon is white with one stray ink line;
-              brightness-0 + invert makes every stroke white, as in the design. */}
-          <Image src="/icons/upload-button.svg" alt="" width={18} height={18} className="brightness-0 invert" />
-          Upload notes
-        </Button>
+        <UploadButton />
       </header>
 
       <DropZone />

@@ -9,6 +9,7 @@ Learning project: a student's own notes and PDFs become cited answers, flashcard
 - `README.md` - setup, first run, commands table.
 - `docs/phase-1-auth.md` - Phase 1 walkthrough (auth request flow, decorators, JWT, migrations).
 - `docs/phase-2-client-auth.md` - client auth walkthrough (httpOnly cookie, proxy.ts, Server Actions, forms).
+- `docs/phase-3-ingestion.md` - Phase 3 walkthrough, one section per step (uploads, multer, storage, ownership, dialog/popover).
 - Figma "Study Buddy - UI" (file key `A7e9ms7oyUbBjtaeVRSZiw`): screens Today, Ask your notes, Review session, Documents, Quiz, mobile review; Components page (Icons, Button, Nav item, Status badge, Citation, Logo, Sidebar). No auth screens in Figma; ours follow its theme.
 
 ## Status (2026-12-10)
@@ -21,7 +22,12 @@ Phase 2 done and verified in a browser: login and register pages in the Figma th
 - Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
 - git: branch `master`, no remote. Phase 1 and 2 are committed. Commit or push only when asked.
 
-Next: Phase 3 (document upload and ingestion). Known issue for it: `proxy.ts` buffers request bodies up to 10 MB, the SRS allows 20 MB uploads.
+Phase 3 in progress (plan approved 2026-12-10, one commit per step; walkthrough `docs/phase-3-ingestion.md`):
+1. Upload + document management: DONE and verified (API e2e with two users, browser test), committed. Documents stay `processing` until step 2.
+2. Next: BullMQ queue (`@nestjs/bullmq`) + worker: `unpdf` (PDF per page), `mammoth` (DOCX), header/footer removal, chunking ~500 tokens / 50 overlap with page_start/page_end, empty-page detection (FR-6), status polling in the UI. DOCX/TXT/paste have no pages: split into pseudo-pages of ~3,000 characters (approved).
+3. Embeddings: `@huggingface/transformers` + `bge-small-en-v1.5`; first test that `onnxruntime-node` loads under Bun. If not, ask before switching to an embedding API.
+4. Topics: `@nestjs/ai` (Gemini, fallback Groq, OpenRouter), 5 to 15 topics via Zod schema. The user adds `GEMINI_API_KEY` to `server/.env` (Claude never reads it).
+5. Checkpoint: 50-page PDF ready in under 2 minutes, chunks with pages + embeddings, topics in the UI.
 
 ## Structure
 
@@ -40,6 +46,7 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 
 - `core/src/index.ts` is the public API. Import with `from 'core'`, never from files inside it. client and server depend on it with `"core": "workspace:*"`.
 - `core/src/health.ts` - `healthResponseSchema` / `HealthResponse` (body of `GET /api/health`).
+- `core/src/documents.ts` - `DOCUMENT_MAX_BYTES` (20 MB), `PASTE_MAX_CHARS`, `UPLOAD_EXTENSIONS`, `documentSchema` / `DocumentDto`, `documentListSchema`, `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` (for `@Param('id', { schema })`).
 - `core/src/auth.ts` - `registerSchema` / `loginSchema` (request bodies; email trimmed + lowercased, password 8 to 128), `publicUserSchema` / `PublicUser` (`id`, `email`, `createdAt` ISO string), `authResponseSchema` / `AuthResponse` (`accessToken`, `expiresIn`, `user`).
 - Put every request and response schema here, one file per area. Keep `core` free of React, NestJS, Drizzle and DOM/Node APIs.
 
@@ -47,12 +54,13 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 
 - `src/main.ts` - creates the app, `configureApp(app)`, listens on `PORT` (3001).
 - `src/app.setup.ts` - `configureApp`: global `StandardSchemaValidationPipe`, `setGlobalPrefix('api')`, CORS for `WEB_ORIGIN`. e2e tests call it too.
-- `src/app.module.ts` - root module: `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`; `APP_FILTER` = `AllExceptionsFilter`.
+- `src/app.module.ts` - root module: `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`, `StorageModule` (`@nestjs/storage`, global; default disk `documents` = `LocalDisk` at `STORAGE_DIR`/documents, default `server/storage`, gitignored), `DocumentsModule`; `APP_FILTER` = `AllExceptionsFilter`. `app.setup.ts` also raises the JSON body limit for pasted notes.
 - `src/app.controller.ts` / `app.service.ts` - `GET /api` (hello) and `GET /api/health`, both `@Public()`.
-- `src/db/schema.ts` - Drizzle tables `users`, `documents`, enum `document_status`; `User` / `Document` row types. `src/db/db.module.ts` - `DrizzleModule.forRootAsync` (global), `Database` type; inject with `@InjectDrizzle() db: Database`. `src/db/create.ts` (`db:create`), `src/db/ping.ts` (`db:ping`).
+- `src/db/schema.ts` - Drizzle tables `users`, `documents`, enums `document_status`, `document_source` (`pdf`, `docx`, `txt`, `paste`); `User` / `Document` row types. `src/db/db.module.ts` - `DrizzleModule.forRootAsync` (global), `Database` type; inject with `@InjectDrizzle() db: Database`. `src/db/create.ts` (`db:create`), `src/db/ping.ts` (`db:ping`).
 - `drizzle/` - migrations (commit). `0000_enable_vector.sql` is custom (`drizzle-kit generate --custom`), later ones generated from `schema.ts`. Never edit an applied migration; change `schema.ts` and generate a new one.
 - `src/users/` - `UsersService` (`findByEmail`, `findById`, `create`) and `toPublicUser()` (the only user shape returned to clients; never the hash).
 - `src/auth/` - `AuthModule` configures `@nestjs/authentication` (`AuthenticationModule.forRootAsync`: HS256 access token from `JWT_SECRET`, `ttl` from `JWT_TTL` (default 1h), `refreshToken: false`) which installs a **global guard**: every route needs `Authorization: Bearer <token>` unless `@Public()`. `JwtAuth` (`jwt-auth.provider.ts`) turns the token's `sub` into the user (`@CurrentUser()`). `AuthService`: `PasswordHasher` (scrypt) + `TokenService.issue`. Login answers 401 `Invalid email or password` for both unknown email and wrong password.
+- `src/documents/` - `DocumentsController` (`GET/POST /documents`, `POST /documents/text`, `GET/PATCH/DELETE /documents/:id`), `DocumentsService` (every query scoped by `user_id`; other users' documents are 404, NFR-9; inject the disk as `StorageDisk`), `upload.ts` (`FileInterceptor` options: `uploadToDisk` streams to storage, type from bytes, 20 MB -> 413, wrong type -> 415 with a friendly message, `defParamCharset: 'utf8'` for file names). Pasted notes are stored as a `.txt` file too.
 - `src/common/all-exceptions.filter.ts` - every error becomes `{ statusCode, error, message, errorCode? }`; Postgres `23505` -> 409; unknown errors logged, 500 generic.
 - `src/types/authentication.d.ts` - `AuthenticationTypes` augmentation (`user: PublicUser`, `refreshTokens: false`).
 - New feature = its own module under `src/<feature>/` (`bunx nest g module <name>`). Routes are protected by default; mark public ones with `@Public()`. Validate bodies with `@Body({ schema })` and a `core` schema.
@@ -63,24 +71,25 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 ```
 app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /documents)
 components/<page>/      UI, one folder per page (home/ = Today, documents/, login/, register/)
-components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links), TextField, PasswordField, FormAlert, Logo, CardStack
+components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links; variants incl. danger), TextField, TextArea, PasswordField, FormAlert, Logo, CardStack, Dialog (native <dialog>), StatusBadge, MaskIcon
 components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUser (client)
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
-services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts
+services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts
 actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
-hooks/queries/          useQuery hooks (reads), one per file: use-me.ts
-hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts
-lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts
+hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts
+hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts, use-upload-document.ts, use-paste-notes.ts, use-rename-document.ts, use-delete-document.ts
+lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts, check-upload.ts
 proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
 public/icons/           SVGs downloaded from Figma
 ```
 
 - **Auth (client):** the JWT lives only in the httpOnly cookie `sb_session` (SameSite=Lax, maxAge = token TTL), set by the Server Actions in `actions/auth.ts`. Browser code never sees the token. The browser calls `/api/...` on :3000; `proxy.ts` rewrites to `API_URL` and sets `Authorization: Bearer <cookie>` (strips the browser's own Cookie/Authorization). `proxy.ts` only checks the cookie exists (optimistic); NestJS verifies it. A 401 from any query runs `logoutUser()` + full reload of `/login` (`lib/query-client.ts`). Server Actions return `{ ok, message }` instead of throwing (Next hides thrown messages in production); `services/auth.ts` turns that back into a throw.
-- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`; where one icon needs several colours, use it as a CSS mask with `bg-current` (see `NavIcon` in `sidebar-nav.tsx`). Figma's SVG exports can mix stroke colours; check them.
+- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`; where one icon needs several colours, use it as a CSS mask with `bg-current` (`components/ui/mask-icon.tsx`). Figma's SVG exports can mix stroke colours; check them.
 - **Forms:** React Hook Form + `zodResolver(<core schema>)`, `noValidate` and `method="post"` on the `<form>` (a submit before hydration must never put a password in the URL).
 
 - Read `client/AGENTS.md`: this Next.js is newer than training data; check `node_modules/next/dist/docs/` before writing Next code. Notable: `middleware.ts` is now `proxy.ts`; `cacheComponents` is on, so uncached server fetches need `<Suspense>`.
-- `next.config.ts` has `transpilePackages: ['core']`.
+- `next.config.ts` has `transpilePackages: ['core']` and `experimental.proxyClientMaxBodySize: '21mb'` (the proxy silently cuts request bodies above the limit; default 10 MB).
+- **Overlays:** modals use `components/ui/dialog.tsx` (native `<dialog>` + `showModal()`); small menus use the Popover API (`popover` + `popoverTarget`) with CSS anchor positioning (see `row-menu.tsx`). A scroll container that holds `sr-only` text needs `relative`, or the absolute text widens the page.
 
 ## Conventions
 
@@ -90,7 +99,7 @@ public/icons/           SVGs downloaded from Figma
 - `getQueryClient()` returns a new client per request on the server and one shared client in the browser. Defaults: `staleTime` 1 minute; retry network/5xx errors twice, never 4xx.
 - Import with `@/...` inside client. Relative imports in server and core end in `.ts`.
 - File names: kebab-case (`api-status.tsx`, `use-health.ts`).
-- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN, JWT_SECRET, JWT_TTL) and `client/.env` (NEXT_PUBLIC_API_URL, read only by the Next server and `proxy.ts`), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
+- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN, JWT_SECRET, JWT_TTL, optional STORAGE_DIR) and `client/.env` (NEXT_PUBLIC_API_URL, read only by the Next server and `proxy.ts`), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
 - TypeScript `~7.0.2` in every package; keep them on one version. Lint with oxlint in both apps (typescript-eslint does not support TS 7.0).
 - Postgres: Docker container `studybuddy-postgres` (image `pgvector/pgvector:pg19-trixie`), host port **5433**, dev credentials `studybuddy`/`studybuddy`, data in the `postgres-data` volume. The Windows PostgreSQL 19 service on 5432 is NOT used by this project (it has no pgvector).
 

@@ -1,7 +1,17 @@
-// Figma "Document table": white card, a grey header row with the column names, one row per file.
-// There are no documents until Phase 3, so the body is an empty state for now.
+'use client';
+
+import { useState } from 'react';
+import type { DocumentDto } from 'core';
+import { MaskIcon } from '@/components/ui/mask-icon';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { useDocuments } from '@/hooks/queries/use-documents';
+import { getErrorMessage } from '@/services/api';
+import { DeleteDialog, RenameDialog } from './document-dialogs';
+import { RowMenu } from './row-menu';
+
+// Figma "Document table": the student's documents with pages, topics, status and date (FR-5, FR-7).
 // A real <table>: screen readers announce rows and column names without any extra ARIA.
-// Column widths are the Figma ones; on narrow screens the table scrolls sideways.
+// Column widths are the Figma ones; on narrow screens the table scrolls sideways inside its card.
 const COLUMNS = [
   { label: 'Name', width: undefined }, // takes the remaining space
   { label: 'Pages', width: 106 },
@@ -11,34 +21,124 @@ const COLUMNS = [
   { label: 'Actions', width: 56, hidden: true }, // the "..." menu; name kept for screen readers
 ];
 
+const CELL = 'px-2 first:pl-5 last:pr-5';
+
+// Which dialog is open, for which document. null = none.
+type Action = { kind: 'rename' | 'delete'; doc: DocumentDto } | null;
+
 export function DocumentTable() {
+  const documents = useDocuments();
+  const [action, setAction] = useState<Action>(null);
+
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-card">
+    // relative: the sr-only texts in the table are position:absolute, and an absolute element is
+    // placed against its nearest positioned ancestor. Without this one, they escaped the scroll
+    // box and made the whole page scroll sideways on a phone.
+    <div className="relative overflow-x-auto rounded-lg border border-line bg-card">
       <table className="w-full min-w-[720px] table-fixed border-collapse text-left">
         <caption className="sr-only">Your documents</caption>
         <thead className="bg-paper text-caption text-ink-tertiary">
           <tr>
             {COLUMNS.map((column) => (
-              <th
-                key={column.label}
-                scope="col"
-                style={{ width: column.width }}
-                className="px-2 py-[10px] font-medium first:pl-5 last:pr-5"
-              >
+              <th key={column.label} scope="col" style={{ width: column.width }} className={`${CELL} py-[10px] font-medium`}>
                 <span className={column.hidden ? 'sr-only' : undefined}>{column.label}</span>
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          <tr className="border-t border-line">
-            <td colSpan={COLUMNS.length} className="px-5 py-12 text-center">
-              <p className="text-body font-semibold">No documents yet</p>
-              <p className="text-body-sm text-ink-secondary">Files you upload will be listed here with their status.</p>
-            </td>
-          </tr>
+          {documents.isPending ? (
+            <SkeletonRows />
+          ) : documents.isError ? (
+            <MessageRow title="Could not load your documents" text={getErrorMessage(documents.error)} />
+          ) : documents.data.length === 0 ? (
+            <MessageRow title="No documents yet" text="Files you upload will be listed here with their status." />
+          ) : (
+            <DocumentRows docs={documents.data} onAction={setAction} />
+          )}
         </tbody>
       </table>
+
+      <RenameDialog doc={action?.kind === 'rename' ? action.doc : null} onClose={() => setAction(null)} />
+      <DeleteDialog doc={action?.kind === 'delete' ? action.doc : null} onClose={() => setAction(null)} />
     </div>
+  );
+}
+
+// A separate component so the clock is read only once documents have loaded, in the browser.
+// The page is prerendered at build time with the query still pending, so this never runs during
+// the build (reading the time there fails the build: the HTML would contain the build's date).
+function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: Action) => void }) {
+  const [now] = useState(() => new Date());
+  return docs.map((doc) => (
+    <tr key={doc.id} className="border-t border-line">
+      <td className={`${CELL} py-4`}>
+        <div className="flex items-center gap-3">
+          <div
+            className={`flex size-9 shrink-0 items-center justify-center rounded-md ${
+              doc.status === 'failed' ? 'bg-mark-red-soft text-mark-red' : 'bg-sunken text-ink-secondary'
+            }`}
+          >
+            <MaskIcon src={doc.source === 'paste' ? '/icons/edit.svg' : '/icons/docs.svg'} className="size-[18px]" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-body font-semibold" title={doc.title}>
+              {doc.title}
+            </p>
+            {doc.status === 'failed' && doc.error ? (
+              <p className="text-caption text-mark-red">{doc.error}</p>
+            ) : doc.source === 'paste' ? (
+              <p className="text-caption text-ink-tertiary">Pasted notes</p>
+            ) : null}
+          </div>
+        </div>
+      </td>
+      <td className={CELL}>{doc.pageCount ?? '-'}</td>
+      <td className={CELL}>-</td>
+      <td className={CELL}>
+        <StatusBadge status={doc.status} />
+      </td>
+      <td className={CELL}>{formatAdded(doc.createdAt, now)}</td>
+      <td className={CELL}>
+        <RowMenu
+          id={doc.id}
+          label={doc.title}
+          onRename={() => onAction({ kind: 'rename', doc })}
+          onDelete={() => onAction({ kind: 'delete', doc })}
+        />
+      </td>
+    </tr>
+  ));
+}
+
+// "Today", "2 Dec", or "2 Dec 2025" for another year (like the Figma table).
+function formatAdded(iso: string, now: Date): string {
+  const date = new Date(iso);
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  return date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+}
+
+function SkeletonRows() {
+  return [0, 1, 2].map((i) => (
+    <tr key={i} className="border-t border-line" aria-hidden>
+      <td colSpan={COLUMNS.length} className="px-5 py-4">
+        <div className="h-9 animate-pulse rounded-md bg-sunken" />
+      </td>
+    </tr>
+  ));
+}
+
+function MessageRow({ title, text }: { title: string; text: string }) {
+  return (
+    <tr className="border-t border-line">
+      <td colSpan={COLUMNS.length} className="px-5 py-12 text-center">
+        <p className="text-body font-semibold">{title}</p>
+        <p className="text-body-sm text-ink-secondary">{text}</p>
+      </td>
+    </tr>
   );
 }

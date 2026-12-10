@@ -10,4 +10,23 @@ export {
   type PublicUser,
   type RegisterInput,
 } from './auth.ts';
+export {
+  DOCUMENT_MAX_BYTES,
+  PASTE_MAX_CHARS,
+  UPLOAD_EXTENSIONS,
+  documentIdSchema,
+  documentListSchema,
+  documentSchema,
+  documentSourceSchema,
+  documentStatusSchema,
+  pasteNotesSchema,
+  renameDocumentSchema,
+  uploadFieldsSchema,
+  type DocumentDto,
+  type DocumentSource,
+  type DocumentStatus,
+  type PasteNotesInput,
+  type RenameDocumentInput,
+  type UploadFields,
+} from './documents.ts';
 export { healthResponseSchema, type HealthResponse } from './health.ts';

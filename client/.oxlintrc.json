@@ -9,6 +9,7 @@
   ],
   "rules": {
     "react/rules-of-hooks": "error",
+    "jsx-a11y/control-has-associated-label": ["warn", { "ignoreElements": ["audio", "canvas", "embed", "input", "textarea", "td", "tr", "video"] }],
     "nextjs/google-font-display": "warn",
     "nextjs/google-font-preconnect": "warn",
     "nextjs/inline-script-id": "warn",
