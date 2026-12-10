@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger, NotFoundException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, type StoredUpload } from '@nestjs/storage';
+import type { Queue } from 'bullmq';
 import { and, desc, eq } from 'drizzle-orm';
 import type { DocumentDto, DocumentSource, PasteNotesInput } from 'core';
 import type { Database } from '../db/db.module.ts';
 import { documents, type Document } from '../db/schema.ts';
+import { INGESTION_QUEUE, type IngestionJob } from '../ingestion/ingestion.queue.ts';
 import { SOURCE_BY_TYPE, TEXT_TYPE, WRONG_TYPE_MESSAGE, baseType, titleFromFileName } from './upload.ts';
 
 // Documents: create (upload or paste), list, rename, delete (FR-3, FR-7).
@@ -20,6 +23,9 @@ export class DocumentsService {
     @InjectDrizzle() private readonly db: Database,
     // The default disk configured in app.module.ts (StorageModule): files under STORAGE_DIR.
     private readonly files: StorageDisk,
+    // The "ingestion" queue (registered in IngestionModule). add() puts a job in Redis and returns
+    // at once; the worker picks it up moments later.
+    @InjectQueue(INGESTION_QUEUE) private readonly ingestion: Queue<IngestionJob>,
   ) {}
 
   async list(userId: string): Promise<DocumentDto[]> {
@@ -74,19 +80,32 @@ export class DocumentsService {
     await this.deleteFile(row.filePath);
   }
 
+  // Saves the row (status 'processing') and queues the processing job (FR-5). The request answers
+  // right away; the worker does the slow part and moves the status to 'ready' or 'failed'.
   private async insert(userId: string, values: { title: string; source: DocumentSource; filePath: string }) {
+    let row: Document;
     try {
-      const [row] = await this.db
+      [row] = (await this.db
         .insert(documents)
         .values({ userId, ...values })
-        .returning();
-      // Step 2 adds the processing job here (queue: parse, chunk, embed). Until then documents stay 'processing'.
-      return toDocumentDto(row!);
+        .returning()) as [Document];
     } catch (err) {
       // No row means nothing will ever point at the file: remove it, then report the error.
       await this.deleteFile(values.filePath);
       throw err;
     }
+
+    try {
+      // jobId = the document's id: adding the same document twice cannot create two jobs.
+      await this.ingestion.add('process', { documentId: row.id }, { jobId: row.id });
+    } catch (err) {
+      // Redis is down. Without a job the document would say "processing" forever, so undo the upload.
+      this.logger.error(`Could not queue document ${row.id}: ${String(err)}`);
+      await this.db.delete(documents).where(eq(documents.id, row.id));
+      await this.deleteFile(values.filePath);
+      throw new ServiceUnavailableException('Uploads are not available right now. Try again in a minute.');
+    }
+    return toDocumentDto(row);
   }
 
   private async deleteFile(key: string): Promise<void> {
@@ -118,6 +137,7 @@ export function toDocumentDto(row: Document): DocumentDto {
     status: row.status,
     pageCount: row.pageCount,
     error: row.error,
+    emptyPages: row.emptyPages,
     createdAt: row.createdAt.toISOString(),
   };
 }

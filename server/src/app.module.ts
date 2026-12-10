@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
 import { DocumentsModule } from './documents/documents.module.ts';
+import { QueueModule } from './queue/queue.module.ts';
 import { UsersModule } from './users/users.module.ts';
 
 // The root module: Nest starts here and builds everything these imports need.
@@ -30,7 +31,8 @@ import { UsersModule } from './users/users.module.ts';
         disks: { documents: new LocalDisk({ root: resolve(config.get('STORAGE_DIR', 'storage'), 'documents') }) },
       }),
     }),
-    DocumentsModule,
+    QueueModule, // BullMQ's Redis connection, used by the ingestion queue
+    DocumentsModule, // also brings in IngestionModule (the queue and its worker)
   ],
   controllers: [AppController],
   providers: [

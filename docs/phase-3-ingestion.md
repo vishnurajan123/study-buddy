@@ -2,13 +2,12 @@
 
 Phase 3 turns uploaded files into searchable study material. It is built in five steps, each a separate commit, so each can be reviewed on its own:
 
-1. **Upload and document management** (this part): upload, paste, list, rename, delete. *Done.*
-2. Processing in the background: queue, text extraction per page, chunks, empty-page detection.
+1. **Upload and document management**: upload, paste, list, rename, delete. *Done.*
+2. **Processing in the background**: queue, text extraction per page, chunks, empty-page detection. *Done.*
 3. Embeddings: each chunk becomes a vector, computed locally.
 4. Topics: an LLM groups each document into 5 to 15 topics.
 5. Checkpoint: a 50-page PDF is ready in under 2 minutes.
 
-Until step 2, a new document stays **Processing**: nothing processes it yet.
 
 ## Step 1: upload and document management
 
@@ -109,3 +108,79 @@ browser -> Next proxy.ts (adds the token) -> NestJS -> FileInterceptor (multer) 
 3. In DevTools, open **Network**, upload a file and click the `documents` request: **Payload** shows the multipart form, and the request went to `localhost:3000`, which the proxy forwarded.
 4. Look in `server/storage/documents/`: the file is there, under a random name. Delete the document in the app and the file goes too.
 5. Run `bun run test:e2e` in `server`: `documents.e2e-spec.ts` covers the two-user ownership checks.
+
+## Step 2: processing in the background
+
+### 2.1 What you get
+
+- Upload a file: it shows **Processing**, and a moment later turns **Ready** (or **Failed**, with a reason) by itself, without a reload.
+- A PDF with a scanned page in it: Ready, with an amber note "No selectable text on page 2, skipped" (FR-6).
+- A PDF that is all scans: Failed, "No selectable text found. Upload a text-based PDF or paste the notes instead."
+- A damaged file (a renamed ZIP, a broken PDF): Failed, "could not be read".
+- Behind the scenes the text is saved as **chunks** (table `chunks`), each with the pages it came from. Nothing reads them yet: search (Phase 4) and cards (Phase 5) will.
+
+### 2.2 Why a queue
+
+Processing a 50-page PDF takes seconds now and will take longer once step 3 adds the embedding model. An HTTP request should not wait that long: the browser can time out, and a server restart loses the work. So the upload only **saves the file and adds a job** to a queue, then answers `201` at once. A **worker** takes jobs from the queue one by one and does the slow part.
+
+```
+browser --POST /documents--> DocumentsService.insert
+                               1. row in documents (status 'processing')
+                               2. queue.add('process', { documentId })  --> Redis
+                             <-- 201 (status 'processing')
+
+            Redis --> IngestionProcessor.process(job)  (the worker, same Nest app)
+                        IngestionService.process(documentId)
+                          read file -> pages -> clean -> empty pages -> chunks
+                          one transaction: chunks + status 'ready'
+
+browser: GET /documents every 2 s while something is 'processing' (polling)
+```
+
+- **BullMQ** is the queue library; it keeps jobs in **Redis** (the `redis` service in `docker-compose.yml`), so jobs survive an API restart. `@nestjs/bullmq` connects it to Nest's dependency injection. In RN terms: like a background task queue that survives the app being killed.
+- **Job id = document id.** Adding the same document twice cannot make two jobs (BullMQ ignores an id it already has).
+- **Retries.** A job that throws is tried again up to 3 times (after 2 s, then 4 s): good for surprises like the database being briefly down. After the last try, `@OnWorkerEvent('failed')` marks the document failed with a generic message. A *broken file* is not a surprise: retrying cannot fix it, so the service marks it failed at once and the job ends normally.
+- **Recovery** (`ingestion.recovery.ts`): on start-up, every document still `processing` is queued again. Without it, a document uploaded while Redis was down, or before this step existed, would say Processing forever. (Your own earlier test upload was picked up this way.)
+- **Redis down during an upload**: the job cannot be added, so the upload is undone (row and file deleted) and the user gets `503` "Uploads are not available right now".
+
+### 2.3 The pipeline (`server/src/ingestion/`)
+
+Each step is a plain function in its own file, with unit tests beside it. The service only connects them.
+
+1. **`extract.ts`**: bytes to one string per page.
+   - **PDF**: `unpdf` (a server build of pdf.js, Firefox's PDF reader) gives the text of each real page. A scanned page is a picture, so its text is `""`.
+   - **DOCX**: `mammoth` gives the raw text. **TXT and pasted notes**: decoded as UTF-8; the "byte order mark" Notepad adds is dropped.
+   - These three have no real pages, so `splitIntoPages` cuts them into **pseudo-pages** of up to 3,000 characters on paragraph boundaries. Citations later say "p. 2" for them too.
+   - A file the library cannot read throws `UnreadableDocumentError`, with a sentence for the student.
+2. **`clean.ts`**: `removeRepeatedLines` drops headers and footers: a line among the first or last 2 lines of a page that repeats on at least half of the pages (numbers ignored, so "Page 3 of 48" and "Page 4 of 48" count as the same line). Only for PDFs. `hasText` decides whether a page has text: at least 3 letters (any alphabet).
+3. **Empty pages** (FR-6): pages without text are listed in `documents.empty_pages` and left out of the chunks. All pages empty means Failed.
+4. **`chunk.ts`**: `chunkPages` cuts the text into chunks of 350 words with a 40-word overlap, preferring to end after a full stop. Each word remembers its page, so each chunk knows `page_start` and `page_end`.
+   - **Why 350 words**: the SRS asks for about 500 tokens. A token is a piece of a word; English is about 1.3 tokens per word, so 350 words is about 455 tokens. That stays under the 512-token limit of the embedding model in step 3, which would silently ignore anything past it. Step 3 checks this with the real tokenizer.
+   - **Why overlap**: a sentence cut at a chunk border is still whole in one of the two chunks.
+5. **Save**: in one database **transaction**, delete the document's old chunks, insert the new ones (500 per INSERT), and set `ready`, `page_count` and `empty_pages`. A transaction means all of it is saved or none of it: no "ready" document without chunks. Deleting old chunks first makes a retried job safe.
+
+The worker logs how long each document took (NFR-5), e.g. `Processed "lecture5.pdf": 4 pages, 1 empty, 1 chunks in 130 ms`.
+
+**Database**: migration `0003_chunks` adds the `chunks` table (`ON DELETE CASCADE`: deleting a document deletes its chunks, FR-7) and `documents.empty_pages` (a Postgres `integer[]` array).
+
+**Redis connection** (`src/queue/queue.module.ts`): BullMQ 6 does not include a Redis driver. Left alone it loads `ioredis` with `require()`, which works under Bun but not in plain ESM, where Vitest runs our tests. So the module gives BullMQ a small factory that builds the ioredis client from a normal `import`.
+
+### 2.4 The client side
+
+- **Polling** (`hooks/queries/use-documents.ts`): `refetchInterval` is a function. While any document is `processing` it returns 2000 (ask again in 2 s); when none is, it returns `false` and the polling stops. The server cannot push "done" to the browser by itself; polling is the simplest way to see it. (A WebSocket or Server-Sent Events could push it instead; not worth it here.)
+- **`document-table.tsx`** `RowNote`: the line under a name shows, in order: the failure reason (red), "Reading the text…" while processing, the empty pages (amber), or "Pasted notes".
+- `DocumentDto` in `core` gained `emptyPages: number[]`.
+
+### 2.5 Tests
+
+- Unit (`bun run test`): `extract.spec.ts` (a real generated PDF with a blank page, a broken PDF, a real DOCX from mammoth's own test files, a fake DOCX, TXT with a BOM and Windows line endings, pseudo-pages), `clean.spec.ts`, `chunk.spec.ts` (sizes, overlap, sentence ends, page ranges).
+- `test/fixtures/make-pdf.ts` writes a small valid PDF by hand (one page per list of lines), so tests need no binary files in git. Its comments explain the PDF format.
+- e2e (`test/ingestion.e2e-spec.ts`, needs Docker's Postgres and Redis): upload, wait for the worker the way the UI does (polling), then check the status, `pageCount`, `emptyPages` and the chunks in the database. Covers a 4-page PDF with a header, a footer and a blank page; an all-blank PDF; a fake DOCX; a real DOCX; pasted notes cut into 2 pseudo-pages; delete removing the chunks.
+
+### 2.6 Try it yourself
+
+1. Upload a PDF and watch the badge change from Processing to Ready without reloading. In DevTools **Network**, the `documents` request repeats every 2 s, then stops.
+2. Watch the API terminal: one `Processed ...` line per document, with the time it took.
+3. Stop Redis (`docker compose stop redis`) and upload: you get "Uploads are not available right now". Start it again (`docker compose start redis`).
+4. Look at the chunks: `bun run db:studio` in `server`, table `chunks`. Note `page_start`, `page_end` and the overlap between neighbours.
+5. Redis itself: `docker exec studybuddy-redis redis-cli --scan --pattern 'bull:ingestion:*'` lists the jobs BullMQ keeps.

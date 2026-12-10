@@ -27,6 +27,7 @@ export const documentSchema = z.object({
   status: documentStatusSchema,
   pageCount: z.number().int().nullable(), // null until processing has counted the pages
   error: z.string().nullable(), // why processing failed, written for the student
+  emptyPages: z.array(z.number().int()), // FR-6: pages with no selectable text (1-based); [] = none
   createdAt: z.string(), // ISO date string
 });
 export type DocumentDto = z.infer<typeof documentSchema>;

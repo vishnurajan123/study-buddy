@@ -85,11 +85,7 @@ function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: A
             <p className="truncate text-body font-semibold" title={doc.title}>
               {doc.title}
             </p>
-            {doc.status === 'failed' && doc.error ? (
-              <p className="text-caption text-mark-red">{doc.error}</p>
-            ) : doc.source === 'paste' ? (
-              <p className="text-caption text-ink-tertiary">Pasted notes</p>
-            ) : null}
+            <RowNote doc={doc} />
           </div>
         </div>
       </td>
@@ -109,6 +105,25 @@ function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: A
       </td>
     </tr>
   ));
+}
+
+// The small line under a document's name: why it failed, which pages had no text, or where it came from.
+function RowNote({ doc }: { doc: DocumentDto }) {
+  if (doc.status === 'failed' && doc.error) return <p className="text-caption text-mark-red">{doc.error}</p>;
+  if (doc.status === 'processing') return <p className="text-caption text-ink-tertiary">Reading the text…</p>;
+  if (doc.emptyPages.length > 0) {
+    // FR-6: the rest of the document works; these pages are left out of answers, cards and quizzes.
+    return <p className="text-caption text-mark-amber">No selectable text on {pageList(doc.emptyPages)}, skipped</p>;
+  }
+  if (doc.source === 'paste') return <p className="text-caption text-ink-tertiary">Pasted notes</p>;
+  return null;
+}
+
+// [2] -> "page 2"; [2, 5, 9] -> "pages 2, 5, 9"; long lists are shortened.
+function pageList(pages: number[]): string {
+  if (pages.length === 1) return `page ${pages[0]}`;
+  const shown = pages.slice(0, 5).join(', ');
+  return `pages ${shown}${pages.length > 5 ? ` and ${pages.length - 5} more` : ''}`;
 }
 
 // "Today", "2 Dec", or "2 Dec 2025" for another year (like the Figma table).

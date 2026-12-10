@@ -1,4 +1,5 @@
 // Drizzle table definitions. drizzle-kit reads this file to generate SQL migrations (bun run db:generate).
+import { sql } from 'drizzle-orm';
 import { index, integer, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -32,6 +33,9 @@ export const documents = pgTable(
     pageCount: integer('page_count'), // known only after processing
     status: documentStatus('status').notNull().default('processing'),
     error: text('error'), // why processing failed, shown to the user
+    // FR-6: pages with no extractable text (e.g. a scanned page inside a text PDF), 1-based.
+    // Filled by processing; the UI warns about them. Empty array = every page had text.
+    emptyPages: integer('empty_pages').array().notNull().default(sql`'{}'::integer[]`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -42,6 +46,27 @@ export const documents = pgTable(
   (t) => [index('documents_user_id_idx').on(t.userId)],
 );
 
+// A piece of a document's text, about 500 tokens, the unit that search (Phase 4) and card
+// generation (Phase 5) work with. page_start/page_end power the [p.N] citations (FR-4, FR-10).
+// Step 3 adds the embedding vector, step 4 the topic.
+export const chunks = pgTable(
+  'chunks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Deleting a document deletes its chunks (FR-7: no orphaned derived data).
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(), // 0, 1, 2 ... order within the document
+    pageStart: integer('page_start').notNull(),
+    pageEnd: integer('page_end').notNull(),
+    text: text('text').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('chunks_document_id_idx').on(t.documentId, t.position)],
+);
+
 // Row types inferred from the tables, e.g. User = { id, email, passwordHash, createdAt }.
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
+export type Chunk = typeof chunks.$inferSelect;

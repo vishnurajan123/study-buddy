@@ -24,8 +24,8 @@ Phase 2 done and verified in a browser: login and register pages in the Figma th
 
 Phase 3 in progress (plan approved 2026-12-10, one commit per step; walkthrough `docs/phase-3-ingestion.md`):
 1. Upload + document management: DONE and verified (API e2e with two users, browser test), committed. Documents stay `processing` until step 2.
-2. Next: BullMQ queue (`@nestjs/bullmq`) + worker: `unpdf` (PDF per page), `mammoth` (DOCX), header/footer removal, chunking ~500 tokens / 50 overlap with page_start/page_end, empty-page detection (FR-6), status polling in the UI. DOCX/TXT/paste have no pages: split into pseudo-pages of ~3,000 characters (approved).
-3. Embeddings: `@huggingface/transformers` + `bge-small-en-v1.5`; first test that `onnxruntime-node` loads under Bun. If not, ask before switching to an embedding API.
+2. Processing: DONE and verified (unit, e2e, browser), committed. BullMQ queue `ingestion` + worker in the API process; `unpdf` per page, `mammoth`, header/footer removal (PDF only), pseudo-pages of ~3,000 chars for DOCX/TXT/paste, chunks of 350 words / 40 overlap with page_start/page_end, `documents.empty_pages` (FR-6), recovery re-queues `processing` docs on start-up, client polls every 2 s while processing.
+3. Next: embeddings: `@huggingface/transformers` + `bge-small-en-v1.5`; first test that `onnxruntime-node` loads under Bun. If not, ask before switching to an embedding API.
 4. Topics: `@nestjs/ai` (Gemini, fallback Groq, OpenRouter), 5 to 15 topics via Zod schema. The user adds `GEMINI_API_KEY` to `server/.env` (Claude never reads it).
 5. Checkpoint: 50-page PDF ready in under 2 minutes, chunks with pages + embeddings, topics in the UI.
 
@@ -46,7 +46,7 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 
 - `core/src/index.ts` is the public API. Import with `from 'core'`, never from files inside it. client and server depend on it with `"core": "workspace:*"`.
 - `core/src/health.ts` - `healthResponseSchema` / `HealthResponse` (body of `GET /api/health`).
-- `core/src/documents.ts` - `DOCUMENT_MAX_BYTES` (20 MB), `PASTE_MAX_CHARS`, `UPLOAD_EXTENSIONS`, `documentSchema` / `DocumentDto`, `documentListSchema`, `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` (for `@Param('id', { schema })`).
+- `core/src/documents.ts` - `DOCUMENT_MAX_BYTES` (20 MB), `PASTE_MAX_CHARS`, `UPLOAD_EXTENSIONS`, `documentSchema` / `DocumentDto` (incl. `emptyPages`), `documentListSchema`, `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` (for `@Param('id', { schema })`).
 - `core/src/auth.ts` - `registerSchema` / `loginSchema` (request bodies; email trimmed + lowercased, password 8 to 128), `publicUserSchema` / `PublicUser` (`id`, `email`, `createdAt` ISO string), `authResponseSchema` / `AuthResponse` (`accessToken`, `expiresIn`, `user`).
 - Put every request and response schema here, one file per area. Keep `core` free of React, NestJS, Drizzle and DOM/Node APIs.
 
@@ -54,13 +54,14 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 
 - `src/main.ts` - creates the app, `configureApp(app)`, listens on `PORT` (3001).
 - `src/app.setup.ts` - `configureApp`: global `StandardSchemaValidationPipe`, `setGlobalPrefix('api')`, CORS for `WEB_ORIGIN`. e2e tests call it too.
-- `src/app.module.ts` - root module: `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`, `StorageModule` (`@nestjs/storage`, global; default disk `documents` = `LocalDisk` at `STORAGE_DIR`/documents, default `server/storage`, gitignored), `DocumentsModule`; `APP_FILTER` = `AllExceptionsFilter`. `app.setup.ts` also raises the JSON body limit for pasted notes.
+- `src/app.module.ts` - root module: `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`, `StorageModule` (`@nestjs/storage`, global; default disk `documents` = `LocalDisk` at `STORAGE_DIR`/documents, default `server/storage`, gitignored), `QueueModule` (`src/queue/`: BullMQ connection from `REDIS_URL`, ioredis client factory), `DocumentsModule` (imports `IngestionModule`); `APP_FILTER` = `AllExceptionsFilter`. `app.setup.ts` also raises the JSON body limit for pasted notes.
 - `src/app.controller.ts` / `app.service.ts` - `GET /api` (hello) and `GET /api/health`, both `@Public()`.
-- `src/db/schema.ts` - Drizzle tables `users`, `documents`, enums `document_status`, `document_source` (`pdf`, `docx`, `txt`, `paste`); `User` / `Document` row types. `src/db/db.module.ts` - `DrizzleModule.forRootAsync` (global), `Database` type; inject with `@InjectDrizzle() db: Database`. `src/db/create.ts` (`db:create`), `src/db/ping.ts` (`db:ping`).
+- `src/db/schema.ts` - Drizzle tables `users`, `documents` (incl. `empty_pages integer[]`), `chunks` (document_id cascade, position, page_start, page_end, text), enums `document_status`, `document_source` (`pdf`, `docx`, `txt`, `paste`); `User` / `Document` row types. `src/db/db.module.ts` - `DrizzleModule.forRootAsync` (global), `Database` type; inject with `@InjectDrizzle() db: Database`. `src/db/create.ts` (`db:create`), `src/db/ping.ts` (`db:ping`).
 - `drizzle/` - migrations (commit). `0000_enable_vector.sql` is custom (`drizzle-kit generate --custom`), later ones generated from `schema.ts`. Never edit an applied migration; change `schema.ts` and generate a new one.
 - `src/users/` - `UsersService` (`findByEmail`, `findById`, `create`) and `toPublicUser()` (the only user shape returned to clients; never the hash).
 - `src/auth/` - `AuthModule` configures `@nestjs/authentication` (`AuthenticationModule.forRootAsync`: HS256 access token from `JWT_SECRET`, `ttl` from `JWT_TTL` (default 1h), `refreshToken: false`) which installs a **global guard**: every route needs `Authorization: Bearer <token>` unless `@Public()`. `JwtAuth` (`jwt-auth.provider.ts`) turns the token's `sub` into the user (`@CurrentUser()`). `AuthService`: `PasswordHasher` (scrypt) + `TokenService.issue`. Login answers 401 `Invalid email or password` for both unknown email and wrong password.
 - `src/documents/` - `DocumentsController` (`GET/POST /documents`, `POST /documents/text`, `GET/PATCH/DELETE /documents/:id`), `DocumentsService` (every query scoped by `user_id`; other users' documents are 404, NFR-9; inject the disk as `StorageDisk`), `upload.ts` (`FileInterceptor` options: `uploadToDisk` streams to storage, type from bytes, 20 MB -> 413, wrong type -> 415 with a friendly message, `defParamCharset: 'utf8'` for file names). Pasted notes are stored as a `.txt` file too.
+- `src/ingestion/` - queue `ingestion` (`ingestion.queue.ts`: name, job `{ documentId }`, jobId = document id, 3 attempts), `IngestionProcessor` (worker, concurrency 2, marks failed after the last attempt), `IngestionService.process` (extract -> clean -> empty pages -> chunk -> one transaction), `IngestionRecovery` (re-queue `processing` on boot). Pure functions with unit tests: `extract.ts` (`UnreadableDocumentError` = fail at once, no retry), `clean.ts`, `chunk.ts`. `DocumentsService.insert` adds the job; if Redis is down it undoes the upload (503). Tests build PDFs with `test/fixtures/make-pdf.ts`; real DOCX files come from `mammoth/test/test-data`.
 - `src/common/all-exceptions.filter.ts` - every error becomes `{ statusCode, error, message, errorCode? }`; Postgres `23505` -> 409; unknown errors logged, 500 generic.
 - `src/types/authentication.d.ts` - `AuthenticationTypes` augmentation (`user: PublicUser`, `refreshTokens: false`).
 - New feature = its own module under `src/<feature>/` (`bunx nest g module <name>`). Routes are protected by default; mark public ones with `@Public()`. Validate bodies with `@Body({ schema })` and a `core` schema.
@@ -76,7 +77,7 @@ components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUse
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
 services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts
 actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
-hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts
+hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts (polls every 2 s while a document is processing)
 hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts, use-upload-document.ts, use-paste-notes.ts, use-rename-document.ts, use-delete-document.ts
 lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts, check-upload.ts
 proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
