@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
+import { EmbeddingsModule } from '../embeddings/embeddings.module.ts';
 import { IngestionProcessor } from './ingestion.processor.ts';
 import { IngestionRecovery } from './ingestion.recovery.ts';
 import { IngestionService } from './ingestion.service.ts';
@@ -10,7 +11,7 @@ import { INGESTION_JOB_OPTIONS, INGESTION_QUEUE } from './ingestion.queue.ts';
 const queue = BullModule.registerQueue({ name: INGESTION_QUEUE, defaultJobOptions: INGESTION_JOB_OPTIONS });
 
 @Module({
-  imports: [queue],
+  imports: [queue, EmbeddingsModule],
   providers: [IngestionService, IngestionProcessor, IngestionRecovery],
   exports: [queue],
 })

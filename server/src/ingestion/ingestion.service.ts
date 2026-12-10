@@ -3,6 +3,7 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, StorageFileNotFoundError } from '@nestjs/storage';
 import { eq } from 'drizzle-orm';
 import type { Database } from '../db/db.module.ts';
+import { EmbeddingService } from '../embeddings/embedding.service.ts';
 import { chunks, documents, type Document } from '../db/schema.ts';
 import { chunkPages } from './chunk.ts';
 import { hasText, removeRepeatedLines } from './clean.ts';
@@ -10,11 +11,11 @@ import { UnreadableDocumentError, extractPages } from './extract.ts';
 
 // Turns one uploaded document into chunks and sets its status (FR-4, FR-5, FR-6):
 //
-//   processing --(text found)------> ready   (+ pageCount, emptyPages, chunks)
+//   processing --(text found)------> ready   (+ pageCount, emptyPages, chunks with embeddings)
 //              \-(no text / broken)-> failed  (+ error: a sentence for the student)
 //
 // Runs inside the queue worker (ingestion.processor.ts), never inside an HTTP request.
-// Steps 3 and 4 add embeddings and topics before the document becomes ready.
+// Step 4 adds topics before the document becomes ready.
 @Injectable()
 export class IngestionService {
   private readonly logger = new Logger(IngestionService.name);
@@ -22,6 +23,7 @@ export class IngestionService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly files: StorageDisk,
+    private readonly embeddings: EmbeddingService,
   ) {}
 
   async process(documentId: string): Promise<void> {
@@ -47,26 +49,52 @@ export class IngestionService {
     const emptyPages = pages.flatMap((text, i) => (hasText(text) ? [] : [i + 1])); // 1-based page numbers
     if (emptyPages.length === pages.length) return this.markFailed(doc.id, noTextMessage(doc));
 
-    const drafts = chunkPages(pages.map((text, i) => ({ page: i + 1, text })).filter((p) => hasText(p.text)));
+    // Chunks are sized in the embedding model's own tokens, so each fits what it can read.
+    const countTokens = await this.embeddings.tokenCounter();
+    const drafts = chunkPages(
+      pages.map((text, i) => ({ page: i + 1, text })).filter((p) => hasText(p.text)),
+      { countTokens },
+    );
+
+    // The slow part: one vector per chunk, computed before the transaction so the database is not
+    // kept waiting.
+    const embedStarted = Date.now();
+    const vectors = await this.embeddings.embed(drafts.map((c) => c.text));
+    const embedMs = Date.now() - embedStarted;
 
     // One transaction: the chunks and the "ready" status are saved together or not at all.
     // Deleting old chunks first makes a retried job safe to run twice.
-    await this.db.transaction(async (tx) => {
+    const saved = await this.db.transaction(async (tx) => {
+      // The student may delete the document while we were busy. Lock its row (FOR UPDATE): a delete
+      // that arrives now waits until we commit, then removes the chunks with it (cascade). A delete
+      // that came first leaves no row, and there is nothing to save.
+      const [stillThere] = await tx
+        .select({ id: documents.id })
+        .from(documents)
+        .where(eq(documents.id, doc.id))
+        .for('update');
+      if (!stillThere) return false;
+
       await tx.delete(chunks).where(eq(chunks.documentId, doc.id));
       for (let i = 0; i < drafts.length; i += 500) {
         // Batches: one INSERT with thousands of rows can exceed Postgres's limit on query parameters.
-        await tx.insert(chunks).values(drafts.slice(i, i + 500).map((c) => ({ ...c, documentId: doc.id })));
+        await tx.insert(chunks).values(drafts.slice(i, i + 500).map((c, j) => ({ ...c, documentId: doc.id, embedding: vectors[i + j]! })));
       }
       await tx
         .update(documents)
         .set({ status: 'ready', pageCount: pages.length, emptyPages, error: null })
         .where(eq(documents.id, doc.id));
+      return true;
     });
+    if (!saved) {
+      this.logger.log(`Document ${doc.id} was deleted during processing; nothing saved`);
+      return;
+    }
 
     // NFR-5 asks for job timing logs: a 50-page PDF should be ready within 2 minutes.
     this.logger.log(
       `Processed "${doc.title}" (${doc.id}): ${pages.length} pages, ${emptyPages.length} empty, ` +
-        `${drafts.length} chunks in ${Date.now() - started} ms`,
+        `${drafts.length} chunks in ${Date.now() - started} ms (embedding ${embedMs} ms)`,
     );
   }
 

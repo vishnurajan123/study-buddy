@@ -10,3 +10,4 @@ coverage
 .DS_Store
 # uploaded documents (local dev storage)
 server/storage/
+server/models/

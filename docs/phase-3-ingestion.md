@@ -4,7 +4,7 @@ Phase 3 turns uploaded files into searchable study material. It is built in five
 
 1. **Upload and document management**: upload, paste, list, rename, delete. *Done.*
 2. **Processing in the background**: queue, text extraction per page, chunks, empty-page detection. *Done.*
-3. Embeddings: each chunk becomes a vector, computed locally.
+3. **Embeddings**: each chunk becomes a vector, computed locally. *Done.*
 4. Topics: an LLM groups each document into 5 to 15 topics.
 5. Checkpoint: a 50-page PDF is ready in under 2 minutes.
 
@@ -154,8 +154,8 @@ Each step is a plain function in its own file, with unit tests beside it. The se
    - A file the library cannot read throws `UnreadableDocumentError`, with a sentence for the student.
 2. **`clean.ts`**: `removeRepeatedLines` drops headers and footers: a line among the first or last 2 lines of a page that repeats on at least half of the pages (numbers ignored, so "Page 3 of 48" and "Page 4 of 48" count as the same line). Only for PDFs. `hasText` decides whether a page has text: at least 3 letters (any alphabet).
 3. **Empty pages** (FR-6): pages without text are listed in `documents.empty_pages` and left out of the chunks. All pages empty means Failed.
-4. **`chunk.ts`**: `chunkPages` cuts the text into chunks of 350 words with a 40-word overlap, preferring to end after a full stop. Each word remembers its page, so each chunk knows `page_start` and `page_end`.
-   - **Why 350 words**: the SRS asks for about 500 tokens. A token is a piece of a word; English is about 1.3 tokens per word, so 350 words is about 455 tokens. That stays under the 512-token limit of the embedding model in step 3, which would silently ignore anything past it. Step 3 checks this with the real tokenizer.
+4. **`chunk.ts`**: `chunkPages` cuts the text into chunks, preferring to end after a full stop. Each word remembers its page, so each chunk knows `page_start` and `page_end`.
+   - **Size**: step 2 used 350 words, assuming about 1.3 tokens per word. Step 3 measured it and the assumption was wrong (section 3.3); chunks are now measured in real tokens.
    - **Why overlap**: a sentence cut at a chunk border is still whole in one of the two chunks.
 5. **Save**: in one database **transaction**, delete the document's old chunks, insert the new ones (500 per INSERT), and set `ready`, `page_count` and `empty_pages`. A transaction means all of it is saved or none of it: no "ready" document without chunks. Deleting old chunks first makes a retried job safe.
 
@@ -184,3 +184,45 @@ The worker logs how long each document took (NFR-5), e.g. `Processed "lecture5.p
 3. Stop Redis (`docker compose stop redis`) and upload: you get "Uploads are not available right now". Start it again (`docker compose start redis`).
 4. Look at the chunks: `bun run db:studio` in `server`, table `chunks`. Note `page_start`, `page_end` and the overlap between neighbours.
 5. Redis itself: `docker exec studybuddy-redis redis-cli --scan --pattern 'bull:ingestion:*'` lists the jobs BullMQ keeps.
+
+## Step 3: embeddings
+
+### 3.1 What you get
+
+Every chunk now has an **embedding**: 384 numbers that describe its meaning, stored in `chunks.embedding` (a pgvector `vector(384)` column). Nothing in the UI changes. Phase 4's search uses them: "find the chunks whose meaning is closest to this question", even when the words differ ("disorder" finds "entropy").
+
+### 3.2 How it works
+
+- **An embedding model** turns text into a vector. Texts with similar meaning get vectors pointing in a similar direction; "closeness" is the angle between them (**cosine similarity**). Vectors here are *normalized* (length 1), so closeness is just the dot product: multiply the numbers pairwise and add them up.
+- **bge-small-en-v1.5** is a small English model that does well at search. It runs **on this machine** through `@huggingface/transformers` (transformers.js) and `onnxruntime-node`, a native C++ runtime. No API key, no cost, and the notes do not leave the computer for this step (NFR-10). Inference runs outside the JS thread, so the API keeps answering while a document is embedded.
+- **`dtype: 'q8'`**: the model's weights as 8-bit integers instead of 32-bit floats: a 34 MB download instead of 133 MB, and faster on a CPU, for nearly the same quality.
+- **Download**: the first use downloads the model from Hugging Face into `server/models/` (gitignored; `MODELS_DIR` in `server/.env` changes the place). After that it loads from disk in under a second. It loads **once**, on the first document, and stays in memory.
+- **`src/embeddings/embedding.service.ts`**: `embed(texts)` gives one vector per text (in batches of 16); `tokenCounter()` gives the model's tokenizer to the chunker. `QUERY_PREFIX`: bge wants searches (not chunks) to start with "Represent this sentence for searching relevant passages: "; Phase 4 adds it to questions.
+- **pooling 'cls'**: the model outputs a vector per token; bge's vector for the whole text is the one at its first, special `[CLS]` token.
+- **Under Bun**: this was the open question of this step. It works: the model loads and runs under Bun and under Node (the tests). Bun blocks the install scripts of `onnxruntime-node` (it downloads Linux GPU files) and `protobufjs` (a version notice); neither is needed on Windows, so they stay blocked.
+
+### 3.3 The chunk-size bug this step caught
+
+Step 2 sized chunks at 350 words, assuming 1.3 tokens per word (about 455 tokens, under bge's limit of 512). Measured with the model's tokenizer, 350 words of biochemistry notes are **782 tokens**: "acetyl-CoA" alone is 6 tokens, "FADH2" 4. The model would have silently ignored the second half of most chunks of technical notes, and search would never find what was there.
+
+Fix: `chunkPages` now takes `countTokens` and fills each chunk up to **480 real tokens** (plus the model's 2 special tokens = 482 < 512), with about **50 tokens** of overlap. The tokenizer first splits text at spaces, so the tokens of a chunk are the sum of the tokens of its words; `test/embeddings.e2e-spec.ts` checks this on whole chunks. Lesson: measure, do not estimate, when a limit is silent.
+
+### 3.4 Saving and the database
+
+- `IngestionService`: chunk (with the tokenizer) -> embed all chunks -> one transaction saves chunks with their vectors and sets `ready`. Embedding happens **before** the transaction, so the database is not held while the model works.
+- Migration `0004_embeddings` adds `embedding vector(384) NOT NULL` and an **HNSW index** (`vector_cosine_ops`): an index for "nearest vectors" queries, so Phase 4's search does not compare a question with every chunk one by one. The migration also has two hand-added lines first: old chunks (no vector) are deleted and their documents set back to `processing`; recovery re-processes them on the next start. (A generated migration may be edited before it is applied, never after.)
+
+### 3.5 Two bugs the tests found
+
+- **Delete during processing.** If a student deletes a document while the worker is busy with it, the chunk insert failed (the document was gone, so the foreign key refused it), and the job logged an error and retried. Now the save transaction first locks the document row with `SELECT ... FOR UPDATE`. If the row is gone, nothing is saved. If a delete comes during the save, it waits for the commit and then removes the chunks with the document (cascade).
+- **Recovery skipped documents.** BullMQ ignores `add()` for a job id it already has, *including finished jobs it keeps* (the last 100). So a document re-set to `processing` (as migration 0004 did) was never processed again. Recovery now removes an old finished or failed job first. The e2e test for this was checked to fail without the fix.
+
+### 3.6 Speed
+
+A generated 50-page PDF (about 14,600 words, 47 chunks): extract 0.3 s, chunk 0.2 s, embed 3 s; plus under 1 s to load the model once. The target (NFR-5) is under 2 minutes; step 5 measures a real PDF. The worker log shows the time per document, with the embedding part: `... 3 chunks in 1183 ms (embedding 195 ms)`.
+
+### 3.7 Try it yourself
+
+1. Upload a PDF, then in `bun run db:studio` look at a chunk's `embedding`: 384 numbers between about -0.2 and 0.2.
+2. Run `bun run test:e2e` in `server`: `embeddings.e2e-spec.ts` asks "What happens to disorder in a closed-off system over time?" and checks that the entropy chunk is the closest of three, though the question never says "entropy".
+3. In psql (`docker exec -it studybuddy-postgres psql -U studybuddy`), compare two chunks: `select a.position, b.position, 1 - (a.embedding <=> b.embedding) as similarity from chunks a, chunks b where a.id < b.id limit 5;` (`<=>` is pgvector's cosine distance; 1 minus it is the similarity).

@@ -14,7 +14,9 @@ import { INGESTION_QUEUE, type IngestionJob } from './ingestion.queue.ts';
 // it would say "Processing" forever.
 //
 // Safe to run every time: the job id is the document id, and BullMQ ignores add() for an id it
-// already has (waiting, running or recently finished), so a document is never processed twice at once.
+// already has. That also means a *finished* job kept in Redis (removeOnComplete keeps the last 100)
+// would block the new one, so a finished or failed job is removed first. A waiting or running job
+// is left alone: the document is already on its way.
 @Injectable()
 export class IngestionRecovery implements OnApplicationBootstrap {
   private readonly logger = new Logger(IngestionRecovery.name);
@@ -30,7 +32,11 @@ export class IngestionRecovery implements OnApplicationBootstrap {
       .select({ id: documents.id })
       .from(documents)
       .where(eq(documents.status, 'processing'));
-    for (const { id } of stuck) await this.queue.add('process', { documentId: id }, { jobId: id });
+    for (const { id } of stuck) {
+      const old = await this.queue.getJob(id);
+      if (old && ((await old.isCompleted()) || (await old.isFailed()))) await old.remove();
+      await this.queue.add('process', { documentId: id }, { jobId: id });
+    }
     if (stuck.length) this.logger.log(`Queued ${stuck.length} document(s) still waiting to be processed`);
   }
 }

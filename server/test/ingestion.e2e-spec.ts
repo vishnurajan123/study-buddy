@@ -14,9 +14,10 @@ import { AppModule } from '../src/app.module.ts';
 import { configureApp } from '../src/app.setup.ts';
 import type { Database } from '../src/db/db.module.ts';
 import { chunks, documents, users } from '../src/db/schema.ts';
+import { IngestionRecovery } from '../src/ingestion/ingestion.recovery.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
-// The whole pipeline: upload -> queue (Redis) -> worker -> chunks in Postgres -> status.
+// The whole pipeline: upload -> queue (Redis) -> worker -> chunks + embeddings in Postgres -> status.
 // Needs Docker's Postgres and Redis running.
 describe('Ingestion (e2e)', () => {
   let app: INestApplication<App>;
@@ -90,6 +91,7 @@ describe('Ingestion (e2e)', () => {
     const rows = await chunksOf(doc.id);
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[0]).toMatchObject({ position: 0, pageStart: 1, pageEnd: 4 });
+    expect(rows[0]!.embedding).toHaveLength(384); // step 3: every chunk has its vector
     const all = rows.map((r) => r.text).join('\n');
     expect(all).toContain('Gibbs free energy');
     expect(all).not.toContain('Thermodynamics - Lecture 5'); // header removed
@@ -127,6 +129,18 @@ describe('Ingestion (e2e)', () => {
       .expect(201);
     const doc = await waitUntilProcessed(res.body.id);
     expect(doc).toMatchObject({ status: 'ready', pageCount: 2 });
+  });
+
+  it('recovery re-processes a document left in processing, even with its old finished job in Redis', async () => {
+    const doc = await waitUntilProcessed((await upload(makePdf([['Notes about heat engines and efficiency.']]), 'r.pdf')).id);
+    expect(doc.status).toBe('ready');
+    // What migration 0004 did to existing documents: back to 'processing', chunks gone.
+    await db.delete(chunks).where(eq(chunks.documentId, doc.id));
+    await db.update(documents).set({ status: 'processing' }).where(eq(documents.id, doc.id));
+
+    await app.get(IngestionRecovery).onApplicationBootstrap(); // what runs on start-up
+    expect((await waitUntilProcessed(doc.id)).status).toBe('ready');
+    expect((await chunksOf(doc.id)).length).toBe(1);
   });
 
   it('deleting a document deletes its chunks (FR-7)', async () => {
