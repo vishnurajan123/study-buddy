@@ -1,10 +1,31 @@
-import { QueryClient, isServer } from '@tanstack/react-query';
+import { QueryCache, QueryClient, isServer } from '@tanstack/react-query';
 import axios from 'axios';
+import { logoutUser } from '@/services/auth';
 
 const MAX_RETRIES = 2;
 
+function isUnauthorized(error: unknown): boolean {
+  return axios.isAxiosError(error) && error.response?.status === 401;
+}
+
+// A 401 from any query means the cookie's token is no longer accepted (expired, or the user
+// was deleted). Delete the cookie first, otherwise proxy.ts would bounce /login straight back
+// to the page we are leaving, then do a full page load of /login so every cache starts empty.
+let endingSession = false;
+async function endSession() {
+  if (endingSession) return; // several queries can fail at once; log out only once
+  endingSession = true;
+  await logoutUser();
+  window.location.assign('/login');
+}
+
 function makeQueryClient() {
   return new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error) => {
+        if (!isServer && isUnauthorized(error)) void endSession();
+      },
+    }),
     defaultOptions: {
       queries: {
         // Data counts as fresh for 1 minute: no refetch on every mount within that time.

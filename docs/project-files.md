@@ -130,17 +130,31 @@ Two Next.js ideas first:
 
 | File | What it is for |
 | --- | --- |
-| `src/app/layout.tsx` | The shell around every page: `<html>`, `<body>`, fonts, page title. Wraps every page in `<QueryProvider>`. Like a root `_layout.tsx` in Expo Router |
-| `src/app/page.tsx` | The home page (`/`). A Server Component that renders the heading and `<ApiStatus />` |
-| `src/app/globals.css` | Global CSS. `@import "tailwindcss"` turns on Tailwind (the same class names as NativeWind) |
+| `src/app/layout.tsx` | The shell around every page: `<html>`, `<body>`, the two fonts (Bricolage Grotesque, Figtree), the page title template. Wraps every page in `<QueryProvider>`. Like a root `_layout.tsx` in Expo Router |
+| `src/app/page.tsx` | The home page (`/`), logged-in users only: navbar, greeting, API status |
+| `src/app/(auth)/layout.tsx` | Shared layout of `/login` and `/register`: form on the left, navy panel with the index cards on the right. `(auth)` is a **route group**: the brackets keep it out of the URL |
+| `src/app/(auth)/login/page.tsx`, `register/page.tsx` | The two auth screens: heading, the form, a link to the other screen |
+| `src/app/globals.css` | Global CSS. `@import "tailwindcss"` turns on Tailwind (the same class names as NativeWind). `@theme` holds the **design tokens** from Figma (colours, radii, fonts, text styles), which become classes like `bg-pen`, `text-ink-secondary`, `text-h1` |
 | `src/app/favicon.ico` | The browser-tab icon |
-| `src/components/home/api-status.tsx` | Client Component (`'use client'`) for the home page. Calls `useHealth()` and shows "Checking API...", green "API ok" or red "API down: <reason>", plus a "Check again" button. UI only, no fetch code |
+| `src/proxy.ts` | Runs on the server before every request (it was called `middleware.ts` before Next 16). Sends visitors without a session cookie to `/login`, and forwards `/api/...` calls to NestJS with the token from the cookie added as `Authorization: Bearer` |
+| `src/actions/auth.ts` | **Server Actions** `login`, `register`, `logout`: run on the Next server, call NestJS, and set or delete the httpOnly session cookie. The token never reaches browser JavaScript |
+| `src/components/ui/` | Shared building blocks styled from the Figma components: `button.tsx` (primary/secondary/ghost/inverse), `text-field.tsx`, `password-field.tsx` (Show/Hide), `form-alert.tsx` (red error banner), `logo.tsx` |
+| `src/components/auth/card-stack.tsx` | The ruled index-card picture from the Figma Today screen, used on the auth screens |
+| `src/components/login/login-form.tsx`, `register/register-form.tsx` | The forms: React Hook Form + the `core` Zod schema for field errors, `useLogin` / `useRegister` to submit |
+| `src/components/home/` | `user-greeting.tsx` ("Good evening" + your email, from `useMe()`), `api-status.tsx` (API health card with a Ready/Down badge) |
+| `src/components/layout/` | Pieces shared by every logged-in page: `navbar.tsx` (logo left, Log out right) and `logout-button.tsx`. The Figma sidebar will replace the navbar later in Phase 2 |
 | `src/components/providers/query-provider.tsx` | Client Component that gives TanStack Query to everything inside it, and adds the React Query Devtools panel (development only) |
-| `src/services/api.ts` | `API_URL`; `api`, the shared **axios** instance (`baseURL` = `<API_URL>/api`); `getErrorMessage(err)`, which turns any failed request into a message for the UI (prefers NestJS's `message`) |
+| `src/services/api.ts` | `api`, the shared **axios** instance (in the browser `baseURL` = `/api` on our own site, forwarded by `proxy.ts`; on the server, NestJS directly); `getErrorMessage(err)`, which turns any failed request into a message for the UI |
 | `src/services/health.ts` | `getHealth()`: `api.get('/health')`, checks the reply with the `core` schema, returns the data or **throws** |
-| `src/hooks/queries/use-health.ts` | `useHealth()`: a TanStack Query hook (`useQuery`, key `['health']`) around `getHealth()` |
-| `src/hooks/mutations/` | For `useMutation` hooks (create, update, delete). Empty for now (`.gitkeep` only keeps the folder in git) |
-| `src/lib/query-client.ts` | `getQueryClient()`: creates the TanStack `QueryClient` with shared defaults (1 minute fresh, retry network/5xx errors twice, never retry 4xx) |
+| `src/services/auth.ts` | `getMe()` (`GET /auth/me`), and `loginUser` / `registerUser` / `logoutUser`, which call the Server Actions and throw on failure |
+| `src/hooks/queries/use-health.ts`, `use-me.ts` | `useHealth()` and `useMe()` (the logged-in user, key `['me']`) |
+| `src/hooks/mutations/` | `use-login.ts`, `use-register.ts` (save the user in the cache, go to the next page), `use-logout.ts` (clear the cache, go to `/login`) |
+| `src/lib/config.ts` | `API_URL` (where NestJS is) and `SESSION_COOKIE` (the cookie's name) |
+| `src/lib/next-path.ts` | `getNextPath()`: where to go after login (`?next=`), only if it is a path on this site |
+| `src/lib/query-client.ts` | `getQueryClient()`: creates the TanStack `QueryClient` with shared defaults (1 minute fresh, retry network/5xx errors twice, never retry 4xx). A 401 from any query logs the user out |
+| `public/icons/` | SVG icons downloaded from the Figma file (`alert.svg`, `logout.svg`). Files in `public/` are served at `/`, e.g. `/icons/alert.svg` |
+
+How login works end to end (cookies, the proxy, Server Actions): [phase-2-client-auth.md](phase-2-client-auth.md).
 
 **axios** is an HTTP client, an alternative to `fetch`. It turns JSON for you, throws on any 4xx/5xx status (with `fetch` you check `res.ok` yourself), and one shared instance holds the base URL (later also the auth token).
 
@@ -149,19 +163,20 @@ Two Next.js ideas first:
 How a request flows:
 
 ```
-ApiStatus (component)  ->  useHealth() (hook)  ->  getHealth() (service)  ->  api.get (axios)  ->  NestJS
-   shows the state          caching, retries          the API call + Zod check    base URL, errors
+ApiStatus (component)  ->  useHealth() (hook)  ->  getHealth() (service)  ->  api.get (axios)  ->  proxy.ts  ->  NestJS
+   shows the state          caching, retries          the API call + Zod check    base URL, errors   adds the token
 ```
 
 How `src/` is split:
 
 - `app/`: only route files (`page.tsx`, `layout.tsx` and the other special names).
-- `components/<page>/`: UI, one folder per page (`home/` for `app/page.tsx`). `components/providers/` holds app-wide wrappers.
+- `components/<page>/`: UI, one folder per page (`home/` for `app/page.tsx`). `components/ui/` holds the shared building blocks (buttons, inputs); `components/layout/` the app shell (navbar); `components/providers/` holds app-wide wrappers.
+- `actions/`: Server Actions, for work that must happen on the Next server (setting the httpOnly login cookie).
 - `services/`: every call to the NestJS API, one file per area (`health.ts`, later `auth.ts`, `documents.ts`). Plain async functions that throw on failure. Server Components can call them directly.
 - `hooks/`: custom hooks. A hook is a function named `use...` that calls other hooks (`useState`, `useQuery`). Hooks only run in Client Components (files starting with `'use client'`).
   - `hooks/queries/`: **reading** data with `useQuery` (`useHealth`, later `useDocuments`, `useCards`). Runs on its own when the component shows, caches the result.
   - `hooks/mutations/`: **changing** data with `useMutation` (later `useLogin`, `useUploadDocument`, `useDeleteCard`). Runs only when you call `mutate()`, e.g. on a button click or form submit; afterwards it usually tells the matching query to refetch.
-- `lib/`: app setup that is neither UI nor an API call (the query client).
+- `lib/`: app setup that is neither UI nor an API call (the query client, config).
 
 Import with the `@/` alias: `import { useHealth } from '@/hooks/queries/use-health'`.
 
@@ -177,7 +192,7 @@ Import with the `@/` alias: `import { useHealth } from '@/hooks/queries/use-heal
 | `.oxlintrc.json` | oxlint settings with the React, Next.js and accessibility (jsx-a11y) rule sets. Example: it warns when you use `<img>` instead of Next's `<Image>`, or forget `alt` text |
 | `next-env.d.ts` | Generated by Next so TypeScript understands Next-specific types. Do not edit |
 | `tsconfig.tsbuildinfo` | TypeScript's cache to speed up type-checking. Generated, gitignored |
-| `.env` / `.env.example` | `NEXT_PUBLIC_API_URL`, the API address. Anything prefixed `NEXT_PUBLIC_` is visible in the browser: never put a secret there |
+| `.env` / `.env.example` | `NEXT_PUBLIC_API_URL`, the API address. Only the Next server and `proxy.ts` use it now; the browser calls `/api` on its own site. Anything prefixed `NEXT_PUBLIC_` is visible in the browser: never put a secret there |
 | `AGENTS.md` | Next.js's note for AI assistants: this version is newer than their training, read `node_modules/next/dist/docs` |
 | `.next/` (folder) | Next's build and dev output. Generated, gitignored |
 

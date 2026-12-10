@@ -8,16 +8,20 @@ Learning project: a student's own notes and PDFs become cited answers, flashcard
 - `docs/project-files.md` - what every file is for, written for a beginner. Update it when adding, moving or removing files.
 - `README.md` - setup, first run, commands table.
 - `docs/phase-1-auth.md` - Phase 1 walkthrough (auth request flow, decorators, JWT, migrations).
+- `docs/phase-2-client-auth.md` - client auth walkthrough (httpOnly cookie, proxy.ts, Server Actions, forms).
+- Figma "Study Buddy - UI" (file key `A7e9ms7oyUbBjtaeVRSZiw`): screens Today, Ask your notes, Review session, Documents, Quiz, mobile review; Components page (Icons, Button, Nav item, Status badge, Citation, Logo, Sidebar). No auth screens in Figma; ours follow its theme.
 
-## Status (2026-12-09)
+## Status (2026-12-10)
 
 Phase 0 and Phase 1 (backend auth) done and verified: `users` + `documents` tables, pgvector enabled, register / login / `/auth/me`, global JWT guard, validation pipe, global error filter; 7 unit + 9 e2e tests pass; curl checkpoint passed.
+
+Phase 2 in progress. Done and verified in a browser: login and register pages in the Figma theme (React Hook Form + `core` schemas), token in an httpOnly cookie, `proxy.ts` page guard + API forwarding, logout, 401 -> logout. Not done: sidebar/app shell, empty dashboard and documents pages.
 
 - Postgres runs in Docker (`docker compose up -d`), port 5433. Start Docker Desktop first.
 - Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
 - git: initialised, nothing committed, no remote. Commit or push only when asked.
 
-Next: Phase 2 (client: register/login pages, token storage, protected pages).
+Next: rest of Phase 2 (app shell with the Figma sidebar, empty dashboard and documents pages).
 
 ## Structure
 
@@ -30,7 +34,7 @@ core/     Zod schemas shared by client and server; TypeScript source, no build s
 docker-compose.yml   Postgres 19 + pgvector (:5433) and Redis (:6379)
 ```
 
-Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLint.
+Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLint; no shadcn/ui (the Figma file has its own components, built in `client/src/components/ui/`).
 
 ### core
 
@@ -57,14 +61,23 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 ### client (`client/src`)
 
 ```
-app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...)
-components/<page>/      UI, one folder per page (home/ for app/page.tsx)
+app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register
+components/<page>/      UI, one folder per page (home/ for app/page.tsx, login/, register/, auth/ for the auth layout)
+components/ui/          shared design-system pieces from Figma: Button, TextField, PasswordField, FormAlert, Logo
+components/layout/      app-shell pieces for logged-in pages: Navbar (Logo + LogoutButton)
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
-services/               every API call; api.ts = shared axios instance `api`, API_URL, getErrorMessage()
-hooks/queries/          useQuery hooks (reads), one per file, e.g. use-health.ts
-hooks/mutations/        useMutation hooks (writes), one per file (empty until Phase 2)
-lib/                    setup that is not UI or API, e.g. query-client.ts (getQueryClient)
+services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, health.ts
+actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
+hooks/queries/          useQuery hooks (reads), one per file: use-health.ts, use-me.ts
+hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts
+lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts
+proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
+public/icons/           SVGs downloaded from Figma
 ```
+
+- **Auth (client):** the JWT lives only in the httpOnly cookie `sb_session` (SameSite=Lax, maxAge = token TTL), set by the Server Actions in `actions/auth.ts`. Browser code never sees the token. The browser calls `/api/...` on :3000; `proxy.ts` rewrites to `API_URL` and sets `Authorization: Bearer <cookie>` (strips the browser's own Cookie/Authorization). `proxy.ts` only checks the cookie exists (optimistic); NestJS verifies it. A 401 from any query runs `logoutUser()` + full reload of `/login` (`lib/query-client.ts`). Server Actions return `{ ok, message }` instead of throwing (Next hides thrown messages in production); `services/auth.ts` turns that back into a throw.
+- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`.
+- **Forms:** React Hook Form + `zodResolver(<core schema>)`, `noValidate` and `method="post"` on the `<form>` (a submit before hydration must never put a password in the URL).
 
 - Read `client/AGENTS.md`: this Next.js is newer than training data; check `node_modules/next/dist/docs/` before writing Next code. Notable: `middleware.ts` is now `proxy.ts`; `cacheComponents` is on, so uncached server fetches need `<Suspense>`.
 - `next.config.ts` has `transpilePackages: ['core']`.
@@ -77,7 +90,7 @@ lib/                    setup that is not UI or API, e.g. query-client.ts (getQu
 - `getQueryClient()` returns a new client per request on the server and one shared client in the browser. Defaults: `staleTime` 1 minute; retry network/5xx errors twice, never 4xx.
 - Import with `@/...` inside client. Relative imports in server and core end in `.ts`.
 - File names: kebab-case (`api-status.tsx`, `use-health.ts`).
-- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN, JWT_SECRET, JWT_TTL) and `client/.env` (NEXT_PUBLIC_API_URL), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
+- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN, JWT_SECRET, JWT_TTL) and `client/.env` (NEXT_PUBLIC_API_URL, read only by the Next server and `proxy.ts`), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
 - TypeScript `~7.0.2` in every package; keep them on one version. Lint with oxlint in both apps (typescript-eslint does not support TS 7.0).
 - Postgres: Docker container `studybuddy-postgres` (image `pgvector/pgvector:pg19-trixie`), host port **5433**, dev credentials `studybuddy`/`studybuddy`, data in the `postgres-data` volume. The Windows PostgreSQL 19 service on 5432 is NOT used by this project (it has no pgvector).
 

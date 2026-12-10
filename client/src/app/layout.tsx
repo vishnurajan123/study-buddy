@@ -1,30 +1,32 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { QueryProvider } from "@/components/providers/query-provider";
-import "./globals.css";
+import type { Metadata } from 'next';
+import { Bricolage_Grotesque, Figtree } from 'next/font/google';
+import { QueryProvider } from '@/components/providers/query-provider';
+import './globals.css';
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+// The two typefaces from the Figma file. next/font downloads them at build time and serves
+// them from our own domain, so the browser never calls Google. `variable` exposes each one
+// as a CSS variable that globals.css maps to the font-heading / font-sans classes.
+const bricolage = Bricolage_Grotesque({
+  variable: '--font-bricolage',
+  subsets: ['latin'],
+  axes: ['opsz'], // include the optical-size axis so globals.css can pin it to 14 like Figma
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const figtree = Figtree({
+  variable: '--font-figtree',
+  subsets: ['latin'],
 });
 
 export const metadata: Metadata = {
-  title: "Study Buddy",
-  description: "Turn your notes into cited answers, flashcards and quizzes",
+  // Pages set only their own part, e.g. 'Log in' -> "Log in | Study Buddy".
+  title: { default: 'Study Buddy', template: '%s | Study Buddy' },
+  description: 'Turn your notes into cited answers, flashcards and quizzes',
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">
+    <html lang="en" className={`${bricolage.variable} ${figtree.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col font-sans text-body">
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>

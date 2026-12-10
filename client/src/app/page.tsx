@@ -1,14 +1,17 @@
 import { ApiStatus } from '@/components/home/api-status';
+import { UserGreeting } from '@/components/home/user-greeting';
+import { Navbar } from '@/components/layout/navbar';
 
+// Home, for logged-in users only: proxy.ts redirects visitors without a session cookie to /login.
+// The sidebar and the real dashboard content come with the rest of Phase 2.
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-24">
-      <h1 className="text-3xl font-semibold tracking-tight">Study Buddy</h1>
-      <p className="text-zinc-600 dark:text-zinc-400">
-        Phase 0 skeleton. The status below is fetched from the NestJS API in the browser with
-        TanStack Query + axios, and validated with the Zod schema in <code>core</code>.
-      </p>
-      <ApiStatus />
-    </main>
+    <div className="mx-auto flex w-full max-w-[1152px] flex-1 flex-col gap-9 px-6 py-6">
+      <Navbar />
+      <main className="flex flex-col gap-7">
+        <UserGreeting />
+        <ApiStatus />
+      </main>
+    </div>
   );
 }

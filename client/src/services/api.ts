@@ -1,13 +1,17 @@
 import axios from 'axios';
-
-// Base address of the NestJS API (from client/.env).
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+import { API_URL } from '@/lib/config';
 
 // Shared HTTP client for our API. Every service calls the API through this.
 // Axios rejects on any non-2xx status, so callers never check res.ok.
-export const api = axios.create({ baseURL: `${API_URL}/api` });
+//
+// - In the browser it calls /api on our own origin (localhost:3000). proxy.ts forwards those
+//   requests to NestJS and adds the token from the httpOnly cookie, which JavaScript cannot read.
+// - On the Next.js server (Server Actions) it calls NestJS directly.
+export const api = axios.create({
+  baseURL: typeof window === 'undefined' ? `${API_URL}/api` : '/api',
+});
 
-// NestJS error body: { statusCode: 400, message: 'Bad Request' | ['email must be an email', ...], error: 'Bad Request' }
+// NestJS error body: { statusCode: 400, message: 'Bad Request' | ['email: Enter a valid email address', ...], error: 'Bad Request' }
 type NestErrorBody = { message?: string | string[]; error?: string };
 
 // Turns a failed request into a message for the UI. Prefers the server's `message`;

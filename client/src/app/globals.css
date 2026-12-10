@@ -1,26 +1,110 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+  Design tokens from the Figma file "Study Buddy - UI" (its variables panel).
+  @theme turns each token into Tailwind classes, e.g. --color-pen -> bg-pen / text-pen / border-pen,
+  --text-h1 -> text-h1 (size + line height + letter spacing + weight in one class).
+  Use these instead of raw hex values or Tailwind's default palette (zinc, red-500, ...).
+*/
+@theme {
+  /* Ink: text */
+  --color-ink: #191f3a; /* ink/primary: body text, the dark hero panels */
+  --color-ink-secondary: #565e80;
+  --color-ink-tertiary: #8c93b0; /* placeholders, timestamps */
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  /* Pen blue: the one primary action per view, links, focus */
+  --color-pen: #2f45d1;
+  --color-pen-soft: #e6e9fb;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  /* Highlighter yellow: reserved for content from the student's own notes (citations) */
+  --color-marker: #ffe04f;
+  --color-marker-soft: #fff3b3;
+
+  /* Marks: status colours */
+  --color-mark-red: #d6383f;
+  --color-mark-red-soft: #fce7e8;
+  --color-mark-green: #18966a;
+  --color-mark-green-soft: #ddf3ea;
+  --color-mark-amber: #c77a0a;
+
+  /* Surfaces and lines */
+  --color-paper: #f5f6fa; /* page background */
+  --color-card: #ffffff;
+  --color-sunken: #eceef5;
+  --color-line: #e1e4ee;
+  --color-line-strong: #c9cedf; /* input and secondary-button borders */
+
+  /* Radii (replace Tailwind's defaults for these names) */
+  --radius-md: 10px; /* buttons, inputs */
+  --radius-lg: 16px; /* cards */
+  --radius-xl: 24px; /* hero panels */
+
+  /* Fonts: the variables are set by next/font in app/layout.tsx */
+  --font-heading: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  /* Figma pins Bricolage's optical size axis to 14 at every size; without this, big text looks thinner */
+  --font-heading--font-variation-settings: "opsz" 14;
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+
+  /* Text styles (Figma: Display, Heading/H1..H3, Body/*, Label, Caption) */
+  --text-display: 44px;
+  --text-display--line-height: 48px;
+  --text-display--letter-spacing: -1.2px;
+  --text-display--font-weight: 700;
+  --text-h1: 32px;
+  --text-h1--line-height: 38px;
+  --text-h1--letter-spacing: -0.8px;
+  --text-h1--font-weight: 700;
+  --text-h2: 22px;
+  --text-h2--line-height: 28px;
+  --text-h2--letter-spacing: -0.4px;
+  --text-h2--font-weight: 600;
+  --text-h3: 17px;
+  --text-h3--line-height: 22px;
+  --text-h3--letter-spacing: -0.2px;
+  --text-h3--font-weight: 600;
+  --text-body-lg: 17px;
+  --text-body-lg--line-height: 28px;
+  --text-body: 15px;
+  --text-body--line-height: 24px;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 20px;
+  --text-label: 13px;
+  --text-label--line-height: 16px;
+  --text-label--font-weight: 600;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+/* Edge adds its own eye button to password inputs; PasswordField has a Show/Hide button that works in every browser. */
+input::-ms-reveal {
+  display: none;
+}
+
+/*
+  Browser autofill (saved email/password): Chrome, Edge and Safari paint the input light blue or
+  yellow and change the text colour, and a page cannot override that background-color directly.
+  The workaround: cover the background with a huge inset shadow in our card colour, set the text
+  colour with -webkit-text-fill-color, and delay the browser's own background change "forever".
+  Two separate rules on purpose: a browser that does not know one selector would drop the whole rule.
+*/
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-ink);
+  caret-color: var(--color-ink);
+  box-shadow: 0 0 0 1000px var(--color-card) inset;
+  transition: background-color 600000s 0s;
+}
+
+/* Firefox uses the standard :autofill and tints the field with a filter instead. */
+input:autofill {
+  filter: none;
+  box-shadow: 0 0 0 1000px var(--color-card) inset;
+  -webkit-text-fill-color: var(--color-ink);
 }

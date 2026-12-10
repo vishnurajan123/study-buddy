@@ -47,7 +47,7 @@ curl -i http://localhost:3001/api/auth/me   # 401: protected route, no token
 cd server && bun run db:ping            # prints the Postgres version if server/.env is right
 ```
 
-Open http://localhost:3000: the page shows the API status it fetched.
+Open http://localhost:3000: you are sent to the login page. Create an account; you land on the home page with your email and the API status. Refresh and you stay logged in; "Log out" sends you back to the login page.
 
 Auth endpoints (register, login, `/auth/me`) and how to try them with curl: [docs/phase-1-auth.md](docs/phase-1-auth.md).
 

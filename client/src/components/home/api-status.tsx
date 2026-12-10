@@ -1,34 +1,41 @@
 'use client';
 
+import { Button } from '@/components/ui/button';
 import { getErrorMessage } from '@/services/api';
 import { useHealth } from '@/hooks/queries/use-health';
 
+// API health card, styled like the Figma cards (white, line border, lg radius) with a
+// status pill like the Figma "Status badge" (Ready = green, Failed = red).
 export function ApiStatus() {
   const { data, error, isPending, isError, isFetching, refetch } = useHealth();
 
-  if (isPending) {
-    return <p className="text-zinc-500">Checking API…</p>;
-  }
-
   return (
-    <div className="flex flex-col items-start gap-3">
-      {isError ? (
-        <p className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
-          API down: {getErrorMessage(error)}
-        </p>
-      ) : (
-        <p className="rounded-md border border-green-300 bg-green-50 px-4 py-3 text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-200">
-          API {data.status} ({data.service}) at {new Date(data.time).toLocaleTimeString()}
-        </p>
-      )}
-      <button
-        type="button"
-        onClick={() => refetch()}
-        disabled={isFetching}
-        className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
-      >
+    <section className="flex items-center justify-between gap-6 rounded-lg border border-line bg-card px-6 py-5">
+      <div className="flex flex-col gap-2">
+        <h2 className="font-heading text-h3">API status</h2>
+        {isPending ? (
+          <p className="text-body-sm text-ink-secondary">Checking the API…</p>
+        ) : isError ? (
+          <p className="flex items-center gap-2 text-body-sm text-ink-secondary">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-mark-red-soft px-2 py-[3px] text-caption text-mark-red">
+              <span className="size-1.5 rounded-full bg-mark-red" />
+              Down
+            </span>
+            {getErrorMessage(error)}
+          </p>
+        ) : (
+          <p className="flex items-center gap-2 text-body-sm text-ink-secondary">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-mark-green-soft px-2 py-[3px] text-caption text-mark-green">
+              <span className="size-1.5 rounded-full bg-mark-green" />
+              {data.status === 'ok' ? 'Ready' : data.status}
+            </span>
+            {data.service}, checked at {new Date(data.time).toLocaleTimeString()}
+          </p>
+        )}
+      </div>
+      <Button variant="secondary" onClick={() => refetch()} disabled={isFetching}>
         {isFetching ? 'Checking…' : 'Check again'}
-      </button>
-    </div>
+      </Button>
+    </section>
   );
 }
