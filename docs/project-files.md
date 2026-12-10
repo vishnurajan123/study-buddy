@@ -32,7 +32,7 @@ Browser -> client (Next.js, :3000) -> GET http://localhost:3001/api/health -> se
 | `.gitignore` | Files git must not track: `node_modules`, `.next`, `.env` (secrets), caches | Sometimes |
 | `.gitattributes` | Makes git store files with Linux line endings (LF), so Windows CRLF does not create noisy diffs | No |
 | `.editorconfig` | Tells your editor: 2-space indent, LF line endings, UTF-8 | No |
-| `docker-compose.yml` | Starts **Redis** in Docker (`docker compose up -d`). Redis is a fast in-memory store that the job queue (BullMQ, Phase 3) needs. Postgres is not here because it is installed on your machine | When adding services |
+| `docker-compose.yml` | Starts **Postgres 19 with pgvector** (port 5433) and **Redis** (port 6379) in Docker: `docker compose up -d`. pgvector adds vector columns for the AI search (Phase 3); Redis is the store the job queue (BullMQ, Phase 3) needs. Data survives restarts in named volumes | When adding services |
 | `.github/workflows/ci.yml` | **CI** (Continuous Integration): on every push to GitHub, a GitHub server installs, typechecks, lints and tests the code. Like EAS Build running checks | Occasionally |
 | `README.md` | How to set up and run the project, for humans | Yes, as things change |
 | `CLAUDE.md` | Project notes Claude reads at the start of each session | Yes, as things change |
@@ -47,6 +47,7 @@ Browser -> client (Next.js, :3000) -> GET http://localhost:3001/api/health -> se
 | `core/tsconfig.json` | TypeScript settings. `noEmit` means "only type-check, never produce .js files": both apps read the `.ts` source directly, so there is no build step |
 | `core/src/index.ts` | The front door. Everything shared is re-exported here; always import from `'core'`, never from a file inside it |
 | `core/src/health.ts` | The first shared **Zod schema**, `healthResponseSchema` |
+| `core/src/auth.ts` | `registerSchema`, `loginSchema` (bodies of register/login; email trimmed + lowercased, password 8 to 128 chars), `publicUserSchema` (a user without the password hash), `authResponseSchema` (`accessToken`, `expiresIn`, `user`) |
 
 A Zod schema describes a data shape and can check data against it at runtime (you may know Zod from React Hook Form):
 
@@ -73,12 +74,25 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 
 | File | What it is for |
 | --- | --- |
-| `src/main.ts` | **Entry point**, the first file that runs. Creates the app, puts every route under `/api`, enables CORS for `localhost:3000`, listens on port 3001 |
-| `src/app.module.ts` | Root module. Imports `ConfigModule` (loads `server/.env`), registers the controller and service |
-| `src/app.controller.ts` | Routes: `GET /api` returns the hello text, `GET /api/health` returns the health object |
+| `src/main.ts` | **Entry point**, the first file that runs. Creates the app, applies `configureApp`, listens on port 3001 |
+| `src/app.setup.ts` | `configureApp(app)`: the validation pipe, the `/api` prefix, CORS for `localhost:3000`. Shared by `main.ts` and the e2e tests |
+| `src/app.module.ts` | Root module. Imports `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`; registers the global error filter |
+| `src/app.controller.ts` | Routes: `GET /api` returns the hello text, `GET /api/health` returns the health object. `@Public()`: no token needed |
 | `src/app.service.ts` | The logic those routes call |
-| `src/db/schema.ts` | Empty for now. In Phase 1 your **Drizzle** table definitions (users, documents) go here. Drizzle is the library that turns TypeScript into SQL |
-| `src/db/ping.ts` | Small script (`bun run db:ping`) that connects to Postgres and prints its version, to prove `DATABASE_URL` is right |
+| `src/db/schema.ts` | **Drizzle** table definitions: `users`, `documents`, the `document_status` enum. Drizzle is the library that turns TypeScript into SQL |
+| `src/db/db.module.ts` | Opens the database connection pool once; services get it with `@InjectDrizzle()`. Exports the `Database` type |
+| `src/db/create.ts` | `bun run db:create`: creates the `studybuddy` database if it does not exist |
+| `src/db/ping.ts` | `bun run db:ping`: connects to Postgres and prints its version, to prove `DATABASE_URL` is right |
+| `src/users/users.module.ts`, `users.service.ts` | Find and create users in the database. `toPublicUser()` is the only user shape that leaves the server (no password hash) |
+| `src/auth/auth.module.ts` | Sets up `@nestjs/authentication` (JWT signing with `JWT_SECRET`, password hashing, a **global guard**: every route needs a token unless `@Public()`) |
+| `src/auth/auth.controller.ts` | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
+| `src/auth/auth.service.ts` | Register (hash the password, save, sign a token) and login (check the password, sign a token) |
+| `src/auth/jwt-auth.provider.ts` | Checks `Authorization: Bearer <token>` and turns the token into the current user |
+| `src/common/all-exceptions.filter.ts` | Every error becomes `{ statusCode, error, message }`; unknown errors are logged and hidden behind a 500 |
+| `src/types/authentication.d.ts` | Tells the auth library our user type, so `@CurrentUser()` is typed |
+| `drizzle/` | **Migrations**: numbered SQL files that build the database step by step (`0000` enables pgvector, `0001` creates the tables). Generated by `bun run db:generate`, applied by `bun run db:migrate`. Commit it |
+
+Full walkthrough of Phase 1 (how a request flows through the guard, pipe, controller and filter, what a JWT is): [phase-1-auth.md](phase-1-auth.md).
 
 **CORS** is the browser rule that blocks a page on one origin (`localhost:3000`) from calling another (`localhost:3001`) unless the server allows it. RN apps never hit it because they are not browsers.
 
@@ -87,7 +101,9 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | File | What it is for |
 | --- | --- |
 | `src/app.controller.spec.ts` | **Unit test**: builds just the controller and service and checks their return values. Fast. `bun run test` |
-| `test/app.e2e-spec.ts` | **End-to-end test**: boots the whole app and sends a real HTTP request with Supertest. `bun run test:e2e` |
+| `src/auth/auth.service.spec.ts` | Unit tests for register and login, with fake database and token services |
+| `test/app.e2e-spec.ts` | **End-to-end test**: boots the whole app and sends real HTTP requests with Supertest. `bun run test:e2e` |
+| `test/auth.e2e-spec.ts` | End-to-end auth tests against the real local database: register, login, `/me`, 400/401/409 cases. Deletes its test users afterwards |
 | `vitest.config.ts` | Settings for **Vitest**, the test runner (same API as Jest). `globals: true` lets you skip importing `describe`/`it`/`expect`. The scripts pick the folder: `vitest run src` for unit tests, `vitest run test` for e2e |
 
 ### Config
@@ -96,9 +112,9 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | --- | --- |
 | `package.json` | Server dependencies and scripts. `dev` = `bun --watch src/main.ts`: Bun runs the TypeScript directly and restarts when you save |
 | `tsconfig.json` | TypeScript settings. `experimentalDecorators` + `emitDecoratorMetadata` are required for Nest's decorators and DI. `noEmit`: Bun runs the `.ts`, no build step |
-| `.env` | **Environment variables**: settings and secrets kept out of code (DB password, port). Gitignored; never commit it |
+| `.env` | **Environment variables**: settings and secrets kept out of code (`DATABASE_URL`, `JWT_SECRET`, `JWT_TTL`, `PORT`, ...). Gitignored; never commit it |
 | `.env.example` | Committed template listing the variables `.env` needs, without real values |
-| `drizzle.config.ts` | Tells `drizzle-kit` where the schema is and where to write **migrations** (versioned SQL files that change the database step by step). Used from Phase 1 |
+| `drizzle.config.ts` | Tells `drizzle-kit` where the schema is and where to write **migrations** (`drizzle/`) |
 | `nest-cli.json` | Used by `bunx nest g module users`, which generates module/controller/service files for you |
 | `.oxlintrc.json` | Settings for **oxlint**, a fast linter (spots bugs and bad patterns). One useful rule: it flags `await`s you forgot |
 | `AGENTS.md` / `CLAUDE.md` | Notes for AI coding assistants about this NestJS version, from the Nest scaffold (edited for Bun). `CLAUDE.md` just points to `AGENTS.md` |

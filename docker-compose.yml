@@ -1,10 +1,33 @@
-# Postgres runs natively on this machine (see .env DATABASE_URL); only Redis is containerised.
+# Local development services: Postgres (with pgvector) and Redis.
+# Start: docker compose up -d     Stop: docker compose down     (data survives in the named volumes)
 services:
+  postgres:
+    # Official pgvector image: PostgreSQL 19 with the vector extension already built in.
+    image: pgvector/pgvector:pg19-trixie
+    container_name: studybuddy-postgres
+    environment:
+      # Dev-only credentials for a database reachable only from this machine (127.0.0.1 below).
+      POSTGRES_USER: studybuddy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studybuddy}
+      POSTGRES_DB: studybuddy
+    ports:
+      # Host 5433 -> container 5432. 5432 is taken by the PostgreSQL 19 installed on Windows.
+      - '127.0.0.1:5433:5432'
+    volumes:
+      # PostgreSQL 18+ images keep their data under /var/lib/postgresql (in a version subfolder).
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U studybuddy -d studybuddy']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     container_name: studybuddy-redis
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis-data:/data
     healthcheck:
@@ -15,4 +38,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  postgres-data:
   redis-data:

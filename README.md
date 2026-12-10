@@ -10,23 +10,25 @@ A Bun workspace with the same layout as helpdesk: one `bun.lock` and one hoisted
 client/   Next.js 16 (App Router) + Tailwind v4             http://localhost:3000
 server/   NestJS 12, run directly by Bun; Drizzle + pg        http://localhost:3001/api
 core/     Zod schemas shared by client and server; TypeScript source, no build step
-docker-compose.yml   Redis only (Postgres runs natively on this machine)
+docker-compose.yml   Postgres 19 + pgvector (:5433) and Redis (:6379)
 ```
 
-Deviations from the SRS (section 9.4): Bun workspace instead of pnpm + Turborepo; Postgres installed locally, not in Docker; oxlint instead of ESLint (typescript-eslint does not support TypeScript 7.0 yet).
+Deviations from the SRS (section 9.4): Bun workspace instead of pnpm + Turborepo; oxlint instead of ESLint (typescript-eslint does not support TypeScript 7.0 yet).
 
 Every package uses TypeScript `~7.0.2` (same as helpdesk). File-by-file guide: [docs/project-files.md](docs/project-files.md).
 
 ## First run
 
-Prerequisites: Bun, Docker, a local PostgreSQL server.
+Prerequisites: Bun and Docker Desktop (running). Postgres with pgvector runs in Docker; no local Postgres needed.
 
 ```bash
 bun install                                   # at the repo root
-cp server/.env.example server/.env            # put your Postgres user/password in DATABASE_URL
+docker compose up -d                          # Postgres + pgvector (:5433) and Redis; creates the studybuddy database
+cp server/.env.example server/.env            # DATABASE_URL already points at the Docker Postgres
 cp client/.env.example client/.env
-"/c/Program Files/PostgreSQL/19/bin/createdb" -U postgres studybuddy   # or create it in pgAdmin
-docker compose up -d                          # Redis
+# add a random JWT_SECRET to server/.env (writes it straight to the file, never printed):
+bun -e "require('fs').appendFileSync('server/.env', '\nJWT_SECRET=' + require('crypto').randomBytes(48).toString('base64url') + '\n')"
+cd server && bun run db:migrate && cd ..      # create the tables
 ```
 
 Then, in two terminals:
@@ -41,10 +43,13 @@ Check it works:
 ```bash
 curl http://localhost:3001/api          # Hello from Study Buddy API
 curl http://localhost:3001/api/health   # {"status":"ok","service":"api","time":"..."}
+curl -i http://localhost:3001/api/auth/me   # 401: protected route, no token
 cd server && bun run db:ping            # prints the Postgres version if server/.env is right
 ```
 
 Open http://localhost:3000: the page shows the API status it fetched.
+
+Auth endpoints (register, login, `/auth/me`) and how to try them with curl: [docs/phase-1-auth.md](docs/phase-1-auth.md).
 
 ## Commands
 

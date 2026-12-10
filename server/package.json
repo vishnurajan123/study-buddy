@@ -14,12 +14,15 @@
     "db:ping": "bun src/db/ping.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "db:create": "bun src/db/create.ts"
   },
   "dependencies": {
+    "@nestjs/authentication": "^1.0.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
+    "@nestjs/drizzle": "^0.0.2",
     "@nestjs/platform-express": "^12.0.1",
     "core": "workspace:*",
     "drizzle-orm": "^0.45.4",

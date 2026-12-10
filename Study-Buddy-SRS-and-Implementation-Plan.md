@@ -122,7 +122,7 @@ Accuracy matters more than speed here: a wrong flashcard teaches a wrong fact. T
 | NFR-5 | Performance | A 50-page PDF is fully processed within 2 minutes | Job timing logs |
 | NFR-6 | Reliability | If the primary AI provider fails, the next provider answers without user action | Disable the Gemini key and retry |
 | NFR-7 | Reliability | Malformed AI output never reaches the UI | Zod validation plus one retry, then skip and log |
-| NFR-8 | Security | Passwords hashed with argon2 or bcrypt; JWT secrets and API keys only in environment variables | Code review; `.env` in `.gitignore` |
+| NFR-8 | Security | Passwords hashed with argon2, bcrypt or scrypt (implemented: scrypt via `@nestjs/authentication`, see `docs/phase-1-auth.md`); JWT secrets and API keys only in environment variables | Code review; `.env` in `.gitignore` |
 | NFR-9 | Security | A user can only read and change their own documents, cards and answers | API tests with two users |
 | NFR-10 | Security | Uploads restricted by type and size; files stored outside the web root | Upload a 25 MB file and an .exe |
 | NFR-11 | Cost | Total AI cost is zero; normal daily use by one user stays within free-tier limits | Provider dashboards for one week |

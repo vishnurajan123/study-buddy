@@ -7,16 +7,17 @@ Learning project: a student's own notes and PDFs become cited answers, flashcard
 - `Study-Buddy-SRS-and-Implementation-Plan.md` - requirements (FR-n, NFR-n IDs), tech stack, and the 8-phase plan. Work through the phases in order.
 - `docs/project-files.md` - what every file is for, written for a beginner. Update it when adding, moving or removing files.
 - `README.md` - setup, first run, commands table.
+- `docs/phase-1-auth.md` - Phase 1 walkthrough (auth request flow, decorators, JWT, migrations).
 
 ## Status (2026-12-09)
 
-Phase 0 (setup) done: workspace, client and server skeletons, `GET /api/health` end to end, axios + TanStack Query in the client, CI workflow file. Not done yet:
+Phase 0 and Phase 1 (backend auth) done and verified: `users` + `documents` tables, pgvector enabled, register / login / `/auth/me`, global JWT guard, validation pipe, global error filter; 7 unit + 9 e2e tests pass; curl checkpoint passed.
 
-- pgvector is not installed in the local Postgres (needed for the Phase 1 migration; the user installs it, it writes to Program Files).
-- `server/.env` `DATABASE_URL` still has the `<user>:<password>` placeholder; the user fills it in. Never write or ask for the password in chat.
-- git is initialised but nothing is committed and there is no remote. Commit or push only when asked.
+- Postgres runs in Docker (`docker compose up -d`), port 5433. Start Docker Desktop first.
+- Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
+- git: initialised, nothing committed, no remote. Commit or push only when asked.
 
-Next: Phase 1 (Drizzle `users` + `documents` tables, auth).
+Next: Phase 2 (client: register/login pages, token storage, protected pages).
 
 ## Structure
 
@@ -26,24 +27,31 @@ Bun workspace with the same layout as `D:\learning\helpdesk`: one `bun.lock`, on
 client/   Next.js 16.5 App Router, React 19, Tailwind v4, axios, TanStack Query v5    :3000
 server/   NestJS 12 (ESM) run directly by Bun, no build step; Drizzle + pg; Vitest    :3001/api
 core/     Zod schemas shared by client and server; TypeScript source, no build step
-docker-compose.yml   Redis only (Postgres is installed locally)
+docker-compose.yml   Postgres 19 + pgvector (:5433) and Redis (:6379)
 ```
 
-Deviations from the SRS: Bun instead of pnpm + Turborepo; local Postgres instead of Docker; oxlint instead of ESLint.
+Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLint.
 
 ### core
 
 - `core/src/index.ts` is the public API. Import with `from 'core'`, never from files inside it. client and server depend on it with `"core": "workspace:*"`.
 - `core/src/health.ts` - `healthResponseSchema` / `HealthResponse` (body of `GET /api/health`).
+- `core/src/auth.ts` - `registerSchema` / `loginSchema` (request bodies; email trimmed + lowercased, password 8 to 128), `publicUserSchema` / `PublicUser` (`id`, `email`, `createdAt` ISO string), `authResponseSchema` / `AuthResponse` (`accessToken`, `expiresIn`, `user`).
 - Put every request and response schema here, one file per area. Keep `core` free of React, NestJS, Drizzle and DOM/Node APIs.
 
 ### server
 
-- `src/main.ts` - creates the app, `setGlobalPrefix('api')`, CORS for `WEB_ORIGIN`, listens on `PORT` (3001).
-- `src/app.module.ts` - root module; `ConfigModule.forRoot({ isGlobal: true })` loads `server/.env`.
-- `src/app.controller.ts` / `app.service.ts` - `GET /api` (hello) and `GET /api/health`. Samples; feature code goes in its own module (`bunx nest g module <name>`).
-- `src/db/schema.ts` - Drizzle tables (empty until Phase 1). `src/db/ping.ts` - `bun run db:ping` connection check.
-- `drizzle.config.ts` - schema path; migrations go to `server/drizzle/` (created by the first `bun run db:generate`, commit it).
+- `src/main.ts` - creates the app, `configureApp(app)`, listens on `PORT` (3001).
+- `src/app.setup.ts` - `configureApp`: global `StandardSchemaValidationPipe`, `setGlobalPrefix('api')`, CORS for `WEB_ORIGIN`. e2e tests call it too.
+- `src/app.module.ts` - root module: `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`; `APP_FILTER` = `AllExceptionsFilter`.
+- `src/app.controller.ts` / `app.service.ts` - `GET /api` (hello) and `GET /api/health`, both `@Public()`.
+- `src/db/schema.ts` - Drizzle tables `users`, `documents`, enum `document_status`; `User` / `Document` row types. `src/db/db.module.ts` - `DrizzleModule.forRootAsync` (global), `Database` type; inject with `@InjectDrizzle() db: Database`. `src/db/create.ts` (`db:create`), `src/db/ping.ts` (`db:ping`).
+- `drizzle/` - migrations (commit). `0000_enable_vector.sql` is custom (`drizzle-kit generate --custom`), later ones generated from `schema.ts`. Never edit an applied migration; change `schema.ts` and generate a new one.
+- `src/users/` - `UsersService` (`findByEmail`, `findById`, `create`) and `toPublicUser()` (the only user shape returned to clients; never the hash).
+- `src/auth/` - `AuthModule` configures `@nestjs/authentication` (`AuthenticationModule.forRootAsync`: HS256 access token from `JWT_SECRET`, `ttl` from `JWT_TTL` (default 1h), `refreshToken: false`) which installs a **global guard**: every route needs `Authorization: Bearer <token>` unless `@Public()`. `JwtAuth` (`jwt-auth.provider.ts`) turns the token's `sub` into the user (`@CurrentUser()`). `AuthService`: `PasswordHasher` (scrypt) + `TokenService.issue`. Login answers 401 `Invalid email or password` for both unknown email and wrong password.
+- `src/common/all-exceptions.filter.ts` - every error becomes `{ statusCode, error, message, errorCode? }`; Postgres `23505` -> 409; unknown errors logged, 500 generic.
+- `src/types/authentication.d.ts` - `AuthenticationTypes` augmentation (`user: PublicUser`, `refreshTokens: false`).
+- New feature = its own module under `src/<feature>/` (`bunx nest g module <name>`). Routes are protected by default; mark public ones with `@Public()`. Validate bodies with `@Body({ schema })` and a `core` schema.
 - Read `server/AGENTS.md` for NestJS 12 specifics (newer than training data; first-party packages to prefer).
 
 ### client (`client/src`)
@@ -69,9 +77,9 @@ lib/                    setup that is not UI or API, e.g. query-client.ts (getQu
 - `getQueryClient()` returns a new client per request on the server and one shared client in the browser. Defaults: `staleTime` 1 minute; retry network/5xx errors twice, never 4xx.
 - Import with `@/...` inside client. Relative imports in server and core end in `.ts`.
 - File names: kebab-case (`api-status.tsx`, `use-health.ts`).
-- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN) and `client/.env` (NEXT_PUBLIC_API_URL), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
+- Env: `server/.env` (DATABASE_URL, REDIS_URL, PORT, WEB_ORIGIN, JWT_SECRET, JWT_TTL) and `client/.env` (NEXT_PUBLIC_API_URL), each copied from the `.env.example` beside it. Never put a secret in a `NEXT_PUBLIC_` variable.
 - TypeScript `~7.0.2` in every package; keep them on one version. Lint with oxlint in both apps (typescript-eslint does not support TS 7.0).
-- Postgres: local Windows service `postgresql-x64-19`, port 5432. Do not add Postgres to `docker-compose.yml`.
+- Postgres: Docker container `studybuddy-postgres` (image `pgvector/pgvector:pg19-trixie`), host port **5433**, dev credentials `studybuddy`/`studybuddy`, data in the `postgres-data` volume. The Windows PostgreSQL 19 service on 5432 is NOT used by this project (it has no pgvector).
 
 ## Commands
 
@@ -82,6 +90,7 @@ Use Bun, not npm. `bun install` at the root; run everything else inside the pack
 | server | `bun run dev` | API on :3001, restarts on save |
 | server | `bun run typecheck` / `lint` | tsc / oxlint |
 | server | `bun run test` / `test:e2e` | Vitest unit (`src/**/*.spec.ts`) / e2e (`test/**/*.e2e-spec.ts`) |
+| server | `bun run db:create` | Create the `studybuddy` database if missing |
 | server | `bun run db:ping` | Check the Postgres connection |
 | server | `bun run db:generate` / `db:migrate` / `db:studio` | Drizzle migrations and browser |
 | server | `bunx nest g module <name>` | Generate a NestJS module/controller/service |
