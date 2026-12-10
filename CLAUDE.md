@@ -15,11 +15,11 @@ Learning project: a student's own notes and PDFs become cited answers, flashcard
 
 Phase 0 and Phase 1 (backend auth) done and verified: `users` + `documents` tables, pgvector enabled, register / login / `/auth/me`, global JWT guard, validation pipe, global error filter; 7 unit + 9 e2e tests pass; curl checkpoint passed.
 
-Phase 2 done and verified in a browser (not committed): login and register pages in the Figma theme (React Hook Form + `core` schemas), token in an httpOnly cookie, `proxy.ts` page guard + API forwarding, logout, 401 -> logout; app shell with the Figma sidebar, empty Today (`/`) and Documents (`/documents`) pages.
+Phase 2 done and verified in a browser: login and register pages in the Figma theme (React Hook Form + `core` schemas), token in an httpOnly cookie, `proxy.ts` page guard + API forwarding, logout, 401 -> logout; app shell with the Figma sidebar, empty Today (`/`) and Documents (`/documents`) pages.
 
 - Postgres runs in Docker (`docker compose up -d`), port 5433. Start Docker Desktop first.
 - Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
-- git: initialised, nothing committed, no remote. Commit or push only when asked.
+- git: branch `master`, no remote. Phase 1 and 2 are committed. Commit or push only when asked.
 
 Next: Phase 3 (document upload and ingestion). Known issue for it: `proxy.ts` buffers request bodies up to 10 MB, the SRS allows 20 MB uploads.
 
