@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CardStack } from '@/components/auth/card-stack';
+import { CardStack } from '@/components/ui/card-stack';
 import { Logo } from '@/components/ui/logo';
 
 // (auth) is a "route group": the parentheses keep it out of the URL (/login, not /auth/login).

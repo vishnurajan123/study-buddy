@@ -122,9 +122,18 @@ Fonts come from `next/font/google` in `app/layout.tsx`. It downloads them at bui
 6. In the Network tab, click the `me` request: the browser called `localhost:3000/api/auth/me` and sent no `Authorization` header; the proxy added it.
 7. Refresh: still logged in. Click Log out: back to `/login`, and the cookie is gone.
 
-## 11. Left for later
+## 11. The app shell (sidebar, Today, Documents)
 
-- **The rest of Phase 2:** the Figma sidebar (app shell), and empty dashboard and documents pages.
+- **`app/(app)/layout.tsx`** wraps every logged-in page in the sidebar. A layout is not re-rendered when you move between its pages, so the sidebar keeps its state and does not refetch: like a tab navigator in React Navigation, where the tab bar stays while screens change.
+- **Server and Client Components.** `sidebar.tsx` is a Server Component (no `'use client'`): its HTML is made on the server and no JavaScript for it is sent. Only the two parts that need the browser are Client Components: `sidebar-nav.tsx` (reads the URL with `usePathname()` to highlight the current page) and `sidebar-user.tsx` (a click handler and `useMe()`). Keep `'use client'` as low in the tree as you can.
+- **One request for the user.** The greeting and the sidebar both call `useMe()`. Same query key, so TanStack Query sends one `/api/auth/me` and both read the cached result.
+- **`<Link>`** (from `next/link`) changes page without a full reload and prefetches the page when the link is on screen. `aria-current="page"` marks the active link for screen readers.
+- **Icons as masks.** The Figma SVGs have their colours baked in (some mix ink and grey strokes). `NavIcon` uses the SVG as a CSS `mask` and paints it with `bg-current` (the text colour), so one file gives grey, blue (active) and faded (Soon).
+- **Not built yet:** Ask your notes, Review and Quizzes are shown with a "Soon" badge but are not links. The streak card and the "12" review count are left out until there is data (Phase 5). The upload buttons on Documents are disabled until Phase 3.
+- **Narrow screens:** the sidebar becomes a bar on top, with the links in a row you scroll sideways.
+
+## 12. Left for later
+
 - **Refresh tokens:** after 1 hour you log in again. A refresh token would renew the session silently; the API has `refreshToken: false` for now.
 - **Uploads through the proxy (Phase 3):** `proxy.ts` buffers request bodies up to 10 MB (`proxyClientMaxBodySize`). The SRS allows 20 MB files, so uploads will need either that limit raised or the upload route excluded from the proxy matcher.
 - **Production:** the cookie gets `secure` (HTTPS only) automatically when `NODE_ENV=production`.

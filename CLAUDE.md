@@ -15,13 +15,13 @@ Learning project: a student's own notes and PDFs become cited answers, flashcard
 
 Phase 0 and Phase 1 (backend auth) done and verified: `users` + `documents` tables, pgvector enabled, register / login / `/auth/me`, global JWT guard, validation pipe, global error filter; 7 unit + 9 e2e tests pass; curl checkpoint passed.
 
-Phase 2 in progress. Done and verified in a browser: login and register pages in the Figma theme (React Hook Form + `core` schemas), token in an httpOnly cookie, `proxy.ts` page guard + API forwarding, logout, 401 -> logout. Not done: sidebar/app shell, empty dashboard and documents pages.
+Phase 2 done and verified in a browser (not committed): login and register pages in the Figma theme (React Hook Form + `core` schemas), token in an httpOnly cookie, `proxy.ts` page guard + API forwarding, logout, 401 -> logout; app shell with the Figma sidebar, empty Today (`/`) and Documents (`/documents`) pages.
 
 - Postgres runs in Docker (`docker compose up -d`), port 5433. Start Docker Desktop first.
 - Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
 - git: initialised, nothing committed, no remote. Commit or push only when asked.
 
-Next: rest of Phase 2 (app shell with the Figma sidebar, empty dashboard and documents pages).
+Next: Phase 3 (document upload and ingestion). Known issue for it: `proxy.ts` buffers request bodies up to 10 MB, the SRS allows 20 MB uploads.
 
 ## Structure
 
@@ -61,14 +61,14 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 ### client (`client/src`)
 
 ```
-app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register
-components/<page>/      UI, one folder per page (home/ for app/page.tsx, login/, register/, auth/ for the auth layout)
-components/ui/          shared design-system pieces from Figma: Button, TextField, PasswordField, FormAlert, Logo
-components/layout/      app-shell pieces for logged-in pages: Navbar (Logo + LogoutButton)
+app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /documents)
+components/<page>/      UI, one folder per page (home/ = Today, documents/, login/, register/)
+components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links), TextField, PasswordField, FormAlert, Logo, CardStack
+components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUser (client)
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
-services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, health.ts
+services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts
 actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
-hooks/queries/          useQuery hooks (reads), one per file: use-health.ts, use-me.ts
+hooks/queries/          useQuery hooks (reads), one per file: use-me.ts
 hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts
 lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts
 proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
@@ -76,7 +76,7 @@ public/icons/           SVGs downloaded from Figma
 ```
 
 - **Auth (client):** the JWT lives only in the httpOnly cookie `sb_session` (SameSite=Lax, maxAge = token TTL), set by the Server Actions in `actions/auth.ts`. Browser code never sees the token. The browser calls `/api/...` on :3000; `proxy.ts` rewrites to `API_URL` and sets `Authorization: Bearer <cookie>` (strips the browser's own Cookie/Authorization). `proxy.ts` only checks the cookie exists (optimistic); NestJS verifies it. A 401 from any query runs `logoutUser()` + full reload of `/login` (`lib/query-client.ts`). Server Actions return `{ ok, message }` instead of throwing (Next hides thrown messages in production); `services/auth.ts` turns that back into a throw.
-- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`.
+- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`; where one icon needs several colours, use it as a CSS mask with `bg-current` (see `NavIcon` in `sidebar-nav.tsx`). Figma's SVG exports can mix stroke colours; check them.
 - **Forms:** React Hook Form + `zodResolver(<core schema>)`, `noValidate` and `method="post"` on the `<form>` (a submit before hydration must never put a password in the URL).
 
 - Read `client/AGENTS.md`: this Next.js is newer than training data; check `node_modules/next/dist/docs/` before writing Next code. Notable: `middleware.ts` is now `proxy.ts`; `cacheComponents` is on, so uncached server fetches need `<Suspense>`.

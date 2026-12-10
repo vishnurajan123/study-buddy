@@ -9,14 +9,16 @@ const VARIANTS = {
   inverse: 'bg-card text-ink hover:bg-paper',
 } as const;
 
-type ButtonProps = ComponentProps<'button'> & { variant?: keyof typeof VARIANTS };
+export type ButtonVariant = keyof typeof VARIANTS;
+
+// The classes on their own, so a <Link> can look like a button:
+// <Link href="/documents" className={buttonClasses('secondary')}>Upload notes</Link>
+export function buttonClasses(variant: ButtonVariant = 'primary', className = '') {
+  return `inline-flex items-center justify-center gap-2 rounded-md py-[11px] pr-5 pl-[18px] text-label transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pen disabled:cursor-not-allowed disabled:opacity-60 ${VARIANTS[variant]} ${className}`;
+}
+
+type ButtonProps = ComponentProps<'button'> & { variant?: ButtonVariant };
 
 export function Button({ variant = 'primary', className = '', type = 'button', ...props }: ButtonProps) {
-  return (
-    <button
-      type={type}
-      className={`inline-flex items-center justify-center gap-2 rounded-md py-[11px] pr-5 pl-[18px] text-label transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pen disabled:cursor-not-allowed disabled:opacity-60 ${VARIANTS[variant]} ${className}`}
-      {...props}
-    />
-  );
+  return <button type={type} className={buttonClasses(variant, className)} {...props} />;
 }
