@@ -48,7 +48,7 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `core/src/index.ts` | The front door. Everything shared is re-exported here; always import from `'core'`, never from a file inside it |
 | `core/src/health.ts` | The first shared **Zod schema**, `healthResponseSchema` |
 | `core/src/auth.ts` | `registerSchema`, `loginSchema` (bodies of register/login; email trimmed + lowercased, password 8 to 128 chars), `publicUserSchema` (a user without the password hash), `authResponseSchema` (`accessToken`, `expiresIn`, `user`) |
-| `core/src/chat.ts` | Phase 4 (asking your notes): `chunkSourceSchema` (the text behind a citation), `chunkIdSchema` |
+| `core/src/chat.ts` | Phase 4 (asking your notes): `chunkSourceSchema` (the text behind a citation), `chatRequestSchema` (body of `POST /api/chat`), `chatSourceSchema`, `notInNotesSchema`, `NOT_IN_NOTES_ANSWER`, `parseCitations()` (finds the [p.N] tags in an answer; used by server and client) |
 | `core/src/documents.ts` | Documents: limits (`DOCUMENT_MAX_BYTES` 20 MB, `PASTE_MAX_CHARS`), allowed extensions, `documentSchema` (a document as the API returns it), `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` |
 
 A Zod schema describes a data shape and can check data against it at runtime (you may know Zod from React Hook Form):
@@ -102,10 +102,12 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | `src/ingestion/clean.ts` | Removes headers/footers repeated on most pages; `hasText` (FR-6 empty pages) |
 | `src/ingestion/chunk.ts` | Splits pages into chunks of up to 480 tokens (measured with the model's tokenizer) with ~50 tokens of overlap, each with `pageStart`/`pageEnd` |
 | `src/embeddings/embeddings.module.ts`, `embedding.service.ts` | The local embedding model (bge-small-en-v1.5): `embed(texts)` gives 384 numbers per text; `tokenCounter()` for chunk sizes. Downloads the model into `server/models/` on first use |
-| `src/llm/llm.module.ts`, `llm.models.ts` | The language models (`@nestjs/ai`): Gemini, then Groq and OpenRouter as fallbacks, each only if its key is in `server/.env`. Global `AiService` |
+| `src/llm/llm.module.ts`, `llm.models.ts` | The language models (`@nestjs/ai`): Gemini, then Groq and OpenRouter as fallbacks, each only if its key is in `server/.env`; `chat` = the same with Groq first. Global `AiService` |
 | `src/topics/topics.module.ts`, `topics.service.ts` | Groups a document's chunks into 5 to 15 topics with one language-model call, then assigns every chunk to one topic |
 | `src/rag/rag.module.ts` | Phase 4 (RAG = find the relevant chunks, then answer from them only). Registers search and the chunks route |
 | `src/rag/search.service.ts` | `search(userId, question)`: the user's chunks closest in meaning to a question (vector search with pgvector), closest first |
+| `src/rag/chat.controller.ts`, `chat.service.ts` | `POST /api/chat`: search, the "not in your notes" gate, the streamed answer from the `chat` model (Groq first) with its sources, the citation check |
+| `src/rag/prompt.ts` | The chat prompt (rules, excerpts tagged with pages, the answer style) and small helpers; unit tests in `prompt.spec.ts` |
 | `src/rag/chunks.controller.ts` | `GET /api/chunks/:id`: the text behind a citation, for its owner only |
 | `src/topics/grouping.ts` | The pure parts of topic grouping: the prompt, cleaning the model's answer, assigning chunks by embedding similarity |
 | `src/documents/upload.ts` | Upload rules: type from the file's first bytes (PDF signature, ZIP for DOCX, UTF-8 for TXT), 20 MB limit, UTF-8 file names, friendly error messages |
@@ -130,6 +132,7 @@ Full walkthrough of Phase 1 (how a request flows through the guard, pipe, contro
 | `test/fixtures/make-pdf.ts` | Builds small valid PDFs in code for tests (one page per list of lines; an empty list = a scanned page) |
 | `test/ingestion.e2e-spec.ts` | End-to-end processing tests (needs Postgres and Redis): upload, wait for the worker, check status, pages, empty pages, chunks and their embeddings; recovery |
 | `test/embeddings.e2e-spec.ts` | Tests with the real embedding model: vector size, a question finds the chunk that answers it, chunks fit the token limit |
+| `test/chat.e2e-spec.ts` | `POST /api/chat` with a fake model: streamed answer with sources and a page citation, "explain like I'm new", "not in your notes", another user's document, 503 when the model fails, bad requests |
 | `test/rag.e2e-spec.ts` | Search with two users: the answering chunk comes first, one document only when asked, never another user's chunks; `GET /api/chunks/:id` (200, 404, 401, 400) |
 | `eval/run.ts`, `eval/questions.json`, `eval/documents/` | `bun run eval`: the search evaluation (NFR-2). 30 questions about three Wikipedia PDFs; reports hit rate@5. See `eval/README.md` and [phase-4-chat.md](phase-4-chat.md) |
 | `test/app.e2e-spec.ts` | **End-to-end test**: boots the whole app and sends real HTTP requests with Supertest. `bun run test:e2e` |

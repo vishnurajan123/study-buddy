@@ -13,6 +13,7 @@ export type SearchHit = {
   pageStart: number;
   pageEnd: number;
   text: string;
+  topicId: string | null;
   // Cosine distance from the question: 0 = same direction (very similar), 1 = unrelated, 2 = opposite.
   distance: number;
 };
@@ -61,6 +62,7 @@ export class SearchService {
           pageStart: chunks.pageStart,
           pageEnd: chunks.pageEnd,
           text: chunks.text,
+          topicId: chunks.topicId,
           distance: sql<number>`${distance}`.mapWith(Number),
         })
         .from(chunks)

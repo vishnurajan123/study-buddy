@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { EmbeddingsModule } from '../embeddings/embeddings.module.ts';
+import { ChatController } from './chat.controller.ts';
+import { ChatService } from './chat.service.ts';
 import { ChunksController } from './chunks.controller.ts';
 import { SearchService } from './search.service.ts';
 
@@ -7,8 +9,8 @@ import { SearchService } from './search.service.ts';
 // relevant chunks first (SearchService), then let the language model answer from them only.
 @Module({
   imports: [EmbeddingsModule],
-  controllers: [ChunksController],
-  providers: [SearchService],
+  controllers: [ChatController, ChunksController],
+  providers: [ChatService, SearchService],
   exports: [SearchService],
 })
 export class RagModule {}

@@ -13,7 +13,7 @@ import { configureApp } from '../src/app.setup.ts';
 // (vitest.config.ts also gives tests their own queue prefix and a fake Gemini key.)
 export async function createTestApp(): Promise<INestApplication<App>> {
   const builder = Test.createTestingModule({ imports: [AppModule] });
-  overrideModels(builder, { default: new FakeModel(fakeTopics) });
+  overrideModels(builder, { default: new FakeModel(fakeTopics), chat: new FakeModel(fakeChat) });
   const app = (await builder.compile()).createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
@@ -39,4 +39,18 @@ function fakeTopics(call: FakeModelCall) {
           { name: 'Topic two', summary: 'The second half.', excerpts: all.slice(half) },
         ];
   return { object: { topics } };
+}
+
+// A question containing this marker gets a model failure instead of an answer.
+export const FAIL_CHAT_MARKER = 'FAIL-CHAT';
+
+// Answers a chat question like a model would, citing the page of the first excerpt it was given:
+// "[Source 1] Plant biology, p.1" in the prompt -> "... [p.1]". In "explain like I'm new" mode it
+// starts with "Simply put:", so tests can see the mode reached the model.
+function fakeChat(call: FakeModelCall) {
+  const prompt = call.lastUserMessage ?? '';
+  if (prompt.includes(FAIL_CHAT_MARKER)) return new Error('fake provider is down');
+  const page = /^\[Source 1\] .*, p\.(\d+)/m.exec(prompt)?.[1] ?? '?';
+  const simple = prompt.includes("Explain like I'm new") ? 'Simply put: ' : '';
+  return { text: `${simple}Your notes explain it on this page [p.${page}].`, chunkDelay: 1 };
 }

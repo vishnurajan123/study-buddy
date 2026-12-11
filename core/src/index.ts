@@ -10,7 +10,21 @@ export {
   type PublicUser,
   type RegisterInput,
 } from './auth.ts';
-export { chunkIdSchema, chunkSourceSchema, type ChunkSourceDto } from './chat.ts';
+export {
+  CHAT_QUESTION_MAX_CHARS,
+  NOT_IN_NOTES_ANSWER,
+  chatRequestSchema,
+  chatSourceSchema,
+  chunkIdSchema,
+  chunkSourceSchema,
+  notInNotesSchema,
+  parseCitations,
+  type ChatRequest,
+  type ChatSource,
+  type ChunkSourceDto,
+  type Citation,
+  type NotInNotes,
+} from './chat.ts';
 export {
   DOCUMENT_MAX_BYTES,
   PASTE_MAX_CHARS,

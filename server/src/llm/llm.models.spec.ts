@@ -10,7 +10,7 @@ const models = (env: Record<string, string>) =>
 describe('buildModels', () => {
   it('uses Gemini alone when only its key is set', () => {
     const result = models({ GEMINI_API_KEY: 'k' });
-    expect(Object.keys(result).sort()).toEqual(['default', 'gemini']);
+    expect(Object.keys(result).sort()).toEqual(['chat', 'default', 'gemini']);
     expect(result.default!.fallback).toBeUndefined();
     // Thinking turned down (quota), and the default model carries the same settings.
     expect(result.gemini!.providerOptions).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
@@ -26,11 +26,15 @@ describe('buildModels', () => {
     });
     expect(result.default!.model).toBe(result.gemini!.model);
     expect(result.default!.fallback).toEqual(['groq', 'openrouter']);
+    // Chat: Groq first (speed), then Gemini, then OpenRouter.
+    expect(result.chat!.model).toBe(result.groq!.model);
+    expect(result.chat!.fallback).toEqual(['gemini', 'openrouter']);
+    expect(result.groq!.providerOptions).toEqual({ groq: { reasoningEffort: 'low' } });
   });
 
   it('skips a provider without a key, or OpenRouter without a model name', () => {
     const result = models({ GEMINI_API_KEY: '', GROQ_API_KEY: 'k', OPENROUTER_API_KEY: 'k' });
-    expect(Object.keys(result).sort()).toEqual(['default', 'groq']);
+    expect(Object.keys(result).sort()).toEqual(['chat', 'default', 'groq']);
   });
 
   it('refuses to start with no provider at all', () => {

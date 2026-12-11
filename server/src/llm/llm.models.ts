@@ -10,6 +10,8 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 //   groq       = Groq, fallback 1              GROQ_API_KEY, GROQ_MODEL
 //   openrouter = an OpenRouter free model      OPENROUTER_API_KEY, OPENROUTER_MODEL
 //
+//   chat       = the same providers, Groq first (Phase 4: someone is waiting for the answer)
+//
 // A call that names no model uses `default`. When it fails after its retries (quota used up,
 // provider down), @nestjs/ai tries the models in `fallback`, in order, by itself.
 // Only providers with a key are registered: Gemini alone works; the fallbacks are optional.
@@ -27,6 +29,10 @@ export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b'; // SRS 8.4
 // free-tier response times swung between 5 and 70 s either way. ('minimal' is refused by this model.)
 const GEMINI_PROVIDER_OPTIONS = { google: { thinkingConfig: { thinkingLevel: 'low' } } };
 
+// gpt-oss (Groq's default here) always reasons before it answers; the reasoning is time before the
+// first word of a chat answer. 'low' keeps it short. (Other Groq models ignore the option.)
+const GROQ_PROVIDER_OPTIONS = { groq: { reasoningEffort: 'low' } };
+
 export function buildModels(config: ConfigService): Record<string, AiModelDefinition> {
   const key = (name: string) => config.get<string>(name)?.trim() || undefined;
   const models: Record<string, AiModelDefinition> = {};
@@ -40,7 +46,7 @@ export function buildModels(config: ConfigService): Record<string, AiModelDefini
   }
   const groq = key('GROQ_API_KEY');
   if (groq) {
-    models.groq = { model: createGroq({ apiKey: groq })(config.get('GROQ_MODEL', DEFAULT_GROQ_MODEL)) };
+    models.groq = { model: createGroq({ apiKey: groq })(config.get('GROQ_MODEL', DEFAULT_GROQ_MODEL)), providerOptions: GROQ_PROVIDER_OPTIONS };
   }
   const openRouter = key('OPENROUTER_API_KEY');
   const openRouterModel = key('OPENROUTER_MODEL'); // e.g. a ":free" model; their list changes often
@@ -53,6 +59,14 @@ export function buildModels(config: ConfigService): Record<string, AiModelDefini
     throw new Error('No language model configured: add GEMINI_API_KEY to server/.env (see .env.example).');
   }
   // `default` is the first available provider, falling back to the others in order.
-  models.default = { ...models[first]!, ...(rest.length > 0 && { fallback: rest }) };
+  models.default = withFallback(models, [first, ...rest]);
+  // `chat`: Groq first. A chat answer streams to someone waiting for it (first word within 3 s,
+  // NFR-4); Groq answered in 1 to 5 s on 2026-12-11, free-tier Gemini in 5 to 70 s.
+  models.chat = withFallback(models, ['groq', 'gemini', 'openrouter'].filter((name) => models[name]));
   return models;
+}
+
+// The first model of `order`, with the rest as its fallbacks.
+function withFallback(models: Record<string, AiModelDefinition>, [first, ...rest]: string[]): AiModelDefinition {
+  return { ...models[first!]!, ...(rest.length > 0 && { fallback: rest }) };
 }
