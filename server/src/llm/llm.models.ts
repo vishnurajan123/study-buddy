@@ -21,6 +21,12 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest'; // Google's alias for its current Flash model
 export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b'; // SRS 8.4
 
+// Gemini Flash "thinks" before answering, and thinking tokens count against the free quota.
+// Measured on 2026-12-11 (topics for a 3-excerpt note): default 318 to 550 thinking tokens for a
+// 123-token answer; 'low' gave 0 thinking tokens and the same topics. It did not make calls faster:
+// free-tier response times swung between 5 and 70 s either way. ('minimal' is refused by this model.)
+const GEMINI_PROVIDER_OPTIONS = { google: { thinkingConfig: { thinkingLevel: 'low' } } };
+
 export function buildModels(config: ConfigService): Record<string, AiModelDefinition> {
   const key = (name: string) => config.get<string>(name)?.trim() || undefined;
   const models: Record<string, AiModelDefinition> = {};
@@ -29,6 +35,7 @@ export function buildModels(config: ConfigService): Record<string, AiModelDefini
   if (gemini) {
     models.gemini = {
       model: createGoogleGenerativeAI({ apiKey: gemini })(config.get('GEMINI_MODEL', DEFAULT_GEMINI_MODEL)),
+      providerOptions: GEMINI_PROVIDER_OPTIONS,
     };
   }
   const groq = key('GROQ_API_KEY');

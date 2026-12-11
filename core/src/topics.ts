@@ -11,9 +11,13 @@ export const TOPICS_MAX = 15;
 // Deliberately loose: no length limits here. A model that answers 16 topics or a 90-character
 // name would fail the whole call; the server trims such answers instead (topics/grouping.ts).
 // The .describe() texts are part of the JSON Schema: the model reads them as instructions.
-export const topicGroupingSchema = z.object({
+//
+// strictObject, not object: its JSON Schema says "additionalProperties": false (no other keys).
+// Groq's structured output refuses a schema without that on every object (found 2026-12-11, when
+// Groq first answered as the fallback: 400 "additionalProperties:false must be set").
+export const topicGroupingSchema = z.strictObject({
   topics: z.array(
-    z.object({
+    z.strictObject({
       name: z.string().describe('Short topic name, 2 to 6 words, in the language of the notes'),
       summary: z.string().describe('One sentence saying what this topic covers'),
       excerpts: z.array(z.number().int()).describe('The numbers of the excerpts that belong to this topic'),

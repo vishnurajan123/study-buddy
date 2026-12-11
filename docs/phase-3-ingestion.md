@@ -6,7 +6,7 @@ Phase 3 turns uploaded files into searchable study material. It is built in five
 2. **Processing in the background**: queue, text extraction per page, chunks, empty-page detection. *Done.*
 3. **Embeddings**: each chunk becomes a vector, computed locally. *Done.*
 4. **Topics**: an LLM groups each document into 5 to 15 topics. *Done.*
-5. Checkpoint: a 50-page PDF is ready in under 2 minutes.
+5. **Checkpoint**: a 50-page PDF is ready in under 2 minutes. *Passed.*
 
 
 ## Step 1: upload and document management
@@ -279,3 +279,34 @@ Each topics call took between 5 and 37 seconds, although the prompts were tiny (
 2. The API terminal shows the model call, for example (a real line from testing): `Topics for "lecture.pdf": 1 from google.generative-ai/gemini-flash-latest (153 tokens in, 298 out)`.
 3. In psql: `select t.name, count(c.id) from topics t join chunks c on c.topic_id = t.id group by t.name;`
 4. NFR-6 check (needs a Groq key): put a wrong `GEMINI_API_KEY` in `server/.env`, restart, upload: the log shows Groq answering instead.
+
+## Step 5: checkpoint
+
+### 5.1 The result
+
+SRS Phase 3 checkpoint: "upload a 50-page PDF; status goes from processing to ready in under 2 minutes; chunks in the database have page numbers and embeddings; topics appear in the UI." Measured on 2026-12-11 through the running API, with the real language models:
+
+| What | Result |
+| --- | --- |
+| Test document | A generated 50-page lecture PDF: 10 subjects (thermodynamics to gene expression), 5 pages each, about 30 lines a page, the same header and a "Page n of 50" footer on every page |
+| Ready after | **11.8 s** (target under 120 s): embedding 3.0 s, topics 4.7 s |
+| Chunks | 67, covering pages 1 to 50; all 67 have an embedding and a topic; none contains the header or footer |
+| Topics | 10, one per subject, each with the right pages (for example "Krebs cycle", pages 26-31, 8 chunks) |
+| In the UI | The browser test (23 checks, all passing) opens the topics dialog from the table |
+
+### 5.2 What the checkpoint found
+
+The first runs did not pass cleanly. Each finding changed the code:
+
+1. **Gemini's free tier is slow and runs out.** Topics calls took 5 to 70 s for tiny prompts, Gemini answered "high demand" several times, and then "You exceeded your current quota" (429).
+2. **Thinking is turned down, for quota, not speed.** The Flash model "thinks" before it answers: 318 to 550 thinking tokens for a 123-token answer. `thinkingLevel: 'low'` (in `llm.models.ts`) brought that to 0 with the same topics. It did not make calls faster, but thinking tokens count against the free quota.
+3. **Groq could never have answered.** Its structured output refuses a JSON Schema unless every object says `"additionalProperties": false` (no other keys). Zod's `z.object()` does not say that; `z.strictObject()` does. The topics schema in `core` now uses `strictObject`. Before the fix, Groq failed in a second and the chain moved on to OpenRouter.
+4. **The time limit per call is now 45 s** (was 60). `openrouter/free` timed out twice at 45 s in one run, and the whole chain gave up after 92 s: the document was still ready inside 2 minutes, without topics. With 2 attempts of at most 45 s, a stuck provider cannot push a document past the target on its own.
+5. **The fallback chain works (NFR-6).** With Gemini out of quota, Groq (`openai/gpt-oss-120b`) answered every call, in about 1 to 5 s, with no user action. OpenRouter answered once too (23 s) while Groq was still broken.
+6. **The API dev server does not reload when `core` changes.** `bun --watch` restarts on changes inside `server/`; after editing `core/src/topics.ts` the running API kept the old schema until it was restarted. Restart `bun run dev` after editing `core`.
+
+### 5.3 Try it yourself
+
+1. Upload a real lecture PDF of 30 to 50 pages. When it is Ready, open its topics and check they match the lectures.
+2. The API terminal shows which provider answered: `Topics for "...": 10 from groq.chat/openai/gpt-oss-120b (6925 tokens in, 1129 out)`. When Gemini has quota again, it is `google.generative-ai/gemini-flash-latest`.
+3. Gemini's usage and limits: https://ai.dev/rate-limit (the link Gemini's own 429 message gives).

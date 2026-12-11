@@ -12,6 +12,9 @@ describe('buildModels', () => {
     const result = models({ GEMINI_API_KEY: 'k' });
     expect(Object.keys(result).sort()).toEqual(['default', 'gemini']);
     expect(result.default!.fallback).toBeUndefined();
+    // Thinking turned down (quota), and the default model carries the same settings.
+    expect(result.gemini!.providerOptions).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
+    expect(result.default!.providerOptions).toEqual(result.gemini!.providerOptions);
   });
 
   it('falls back from Gemini to Groq to OpenRouter, in that order', () => {
