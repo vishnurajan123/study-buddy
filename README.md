@@ -60,6 +60,7 @@ Run `bun install` at the root; run everything else inside the package folder.
 | server | `bun run dev` | NestJS on :3001, restarts on save |
 | server | `bun run typecheck` / `lint` / `test` | tsc, oxlint, Vitest |
 | server | `bun run db:ping` | Check the Postgres connection |
+| server | `bun run eval` | Search evaluation: how often the right page is in the top 5 results (see `server/eval/README.md`) |
 | server | `bun run db:generate` / `db:migrate` | Drizzle migrations (from Phase 1) |
 | server | `bunx nest g module <name>` | Generate a NestJS module/controller/service |
 | client | `bun run dev` | Next.js on :3000 |

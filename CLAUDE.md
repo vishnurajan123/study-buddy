@@ -30,7 +30,11 @@ Phase 3 done (plan approved 2026-12-10, one commit per step; walkthrough `docs/p
 4. Topics: DONE and verified (fake model in tests; real Gemini on 2026-12-11: API + browser 23/23), committed. `@nestjs/ai` 1.0 + AI SDK 7: models `gemini` (`GEMINI_MODEL`, default `gemini-flash-latest`), optional `groq`/`openrouter` as fallbacks of `default`. One `generateObject` call with chunk previews -> clean -> assign each chunk by embedding similarity. All models failing = ready without topics.
 5. Checkpoint: PASSED 2026-12-11, committed. Generated 50-page PDF ready in 11.8 s (67 chunks, pages 1-50, all embedded and in a topic, 10 correct topics via Groq while Gemini was out of quota); browser 23/23. Fixes from it: Gemini `thinkingLevel: 'low'` (quota; free-tier latency 5 to 70 s either way), topics schema `z.strictObject` (Groq requires `additionalProperties: false`), 45 s timeout per attempt.
 
-Next: Phase 4 (RAG chat).
+Phase 4 in progress (plan approved 2026-12-11, one commit per step; walkthrough `docs/phase-4-chat.md`). Decisions: chat answers from Groq first (Gemini, OpenRouter fallbacks); eval set = 3 Wikipedia PDFs in `server/eval/`; chats not saved (no tables in the SRS).
+1. Vector search + `GET /api/chunks/:id` + `bun run eval`: DONE and verified, committed. Baseline vector only: hit rate@5 83% (25/30), @1 57%, MRR 0.68. Vector distance cannot gate "not in notes" (ranges overlap); the gate needs the reranker (step 4).
+2. Next: streaming `POST /api/chat` (gate, explain-like-new, citation check, sources with the answer).
+3. Ask page `/ask` (useChat from `@ai-sdk/react` 4.0.200, matches `ai` 7.1.4). 4. Keyword search + RRF + reranker + query rewrite. 5. Checkpoint.
+- Open issue: Gemini free tier = 20 requests/day (`gemini-3.8-flash`); Groq's TPM limit refuses topics prompts for ~30-page documents (413); so long documents can end up without topics.
 
 ## Structure
 
@@ -50,6 +54,7 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 - `core/src/index.ts` is the public API. Import with `from 'core'`, never from files inside it. client and server depend on it with `"core": "workspace:*"`.
 - `core/src/health.ts` - `healthResponseSchema` / `HealthResponse` (body of `GET /api/health`).
 - `core/src/documents.ts` - `DOCUMENT_MAX_BYTES` (20 MB), `PASTE_MAX_CHARS`, `UPLOAD_EXTENSIONS`, `documentSchema` / `DocumentDto` (incl. `emptyPages`, `topicCount`), `documentDetailSchema` (+ `topics`), `documentListSchema`, `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` (for `@Param('id', { schema })`).
+- `core/src/chat.ts` - `chunkIdSchema`, `chunkSourceSchema` / `ChunkSourceDto` (Phase 4).
 - `core/src/topics.ts` - `TOPICS_MIN`/`TOPICS_MAX` (5/15), `topicGroupingSchema` (the LLM's answer), `topicSchema` / `TopicDto`.
 - `core/src/auth.ts` - `registerSchema` / `loginSchema` (request bodies; email trimmed + lowercased, password 8 to 128), `publicUserSchema` / `PublicUser` (`id`, `email`, `createdAt` ISO string), `authResponseSchema` / `AuthResponse` (`accessToken`, `expiresIn`, `user`).
 - Put every request and response schema here, one file per area. Keep `core` free of React, NestJS, Drizzle and DOM/Node APIs.
@@ -68,6 +73,8 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 - `src/ingestion/` - queue `ingestion` (`ingestion.queue.ts`: name, job `{ documentId }`, jobId = document id, 3 attempts), `IngestionProcessor` (worker, concurrency 2, marks failed after the last attempt), `IngestionService.process` (extract -> clean -> empty pages -> chunk by tokens -> embed -> one transaction that locks the document row FOR UPDATE), `IngestionRecovery` (re-queue `processing` on boot; removes a finished/failed job with the same id first, since BullMQ ignores add() for a kept id). Pure functions with unit tests: `extract.ts` (`UnreadableDocumentError` = fail at once, no retry), `clean.ts`, `chunk.ts`. `DocumentsService.insert` adds the job; if Redis is down it undoes the upload (503). Tests build PDFs with `test/fixtures/make-pdf.ts`; real DOCX files come from `mammoth/test/test-data`.
 - `src/embeddings/` - `EmbeddingService`: `embed(texts)` (384-dim normalized, CLS pooling, batches of 16), `tokenCounter()` for the chunker, `QUERY_PREFIX` for search questions (Phase 4). Model loads lazily once. Bun's blocked postinstalls for `onnxruntime-node`/`protobufjs` are not needed on Windows; leave them blocked.
 - `src/llm/` - `LlmModule` (global `AiModule.forRootAsync`, retry 2 attempts, 45 s timeout per attempt); Gemini gets `providerOptions.google.thinkingConfig.thinkingLevel = 'low'` (`minimal` is refused); `buildModels(config)` registers only providers with keys; startup fails with no provider key at all.
+- `src/rag/` - `RagModule`: `SearchService.search(userId, question, { documentId?, limit=20 })` (vector search, user-scoped via join to documents, inside a transaction with `SET LOCAL hnsw.iterative_scan = strict_order` so the filter cannot starve the HNSW index), `ChunksController` `GET /chunks/:id` (`ChunkSourceDto`, 404 for other users).
+- `eval/` - `bun run eval [--reingest]`: app context (QUEUE_PREFIX=eval, no recovery), user `eval@studybuddy.local` owns the 3 PDFs (processed once via `IngestionService.process`), 30 questions + 8 not-in-notes in `questions.json`; prints hit rate@5/@1, MRR, misses, best-result distances.
 - `src/topics/` - `TopicsService.group(title, chunks, vectors)`; pure `grouping.ts` (prompt with ~400-char previews, `cleanGrouping`, `assignChunks`, `finalizeTopics`). Schema `topicGroupingSchema` lives in core (loose on purpose, the server trims; `z.strictObject` because Groq needs `additionalProperties: false`). `DocumentsService`: `topicCount` via `db.$count` (a hand-written `sql` subquery lost table qualifiers), `get` returns `DocumentDetailDto` with topics (page range, chunk count).
 - **Tests and AI:** every e2e app comes from `test/create-app.ts` (`FakeModel` for `default`). `vitest.config.ts` env: `QUEUE_PREFIX=test`, `INGESTION_RECOVERY=off` (tests share the dev database), fake `GEMINI_API_KEY`, empty fallback keys.
 - `src/common/all-exceptions.filter.ts` - every error becomes `{ statusCode, error, message, errorCode? }`; Postgres `23505` -> 409; unknown errors logged, 500 generic.
@@ -122,6 +129,7 @@ Use Bun, not npm. `bun install` at the root; run everything else inside the pack
 | server | `bun run typecheck` / `lint` | tsc / oxlint |
 | server | `bun run test` / `test:e2e` | Vitest unit (`src/**/*.spec.ts`) / e2e (`test/**/*.e2e-spec.ts`) |
 | server | `bun run db:create` | Create the `studybuddy` database if missing |
+| server | `bun run eval` | Search evaluation: hit rate@5 on 30 questions (`--reingest` after chunking/embedding changes) |
 | server | `bun run db:ping` | Check the Postgres connection |
 | server | `bun run db:generate` / `db:migrate` / `db:studio` | Drizzle migrations and browser |
 | server | `bunx nest g module <name>` | Generate a NestJS module/controller/service |
