@@ -6,7 +6,7 @@ It is built in five steps, each a separate commit (plan approved 2026-12-11):
 
 1. **Vector search and source text**: find the chunks closest to a question; `GET /api/chunks/:id`; the evaluation script. *Done.*
 2. **Streaming `/api/chat`**: answer from the top 5 chunks, streamed word by word, with the "not in your notes" gate, "Explain like I'm new" and the citation check. *Done.*
-3. **Ask page**: `/ask` in the Figma theme, with `useChat`, citation tags and the source panel.
+3. **Ask page**: `/ask` in the Figma theme, with `useChat`, citation tags and the source panel. *Done.*
 4. **Better search**: keyword search, Reciprocal Rank Fusion, a local reranker, follow-up questions rewritten.
 5. **Checkpoint**: hit rate@5 at least 80%, refusals for questions the notes do not answer, every citation opens the right text.
 
@@ -245,3 +245,96 @@ curl -N http://localhost:3001/api/chat \
 ```
 
 `-N` turns off curl's own buffering, so you see the events arrive one by one. Then try `"explainLikeNew": true`, a question your notes do not cover, and watch the API terminal for the `Answer from ...` log line.
+
+## Step 3: the Ask page `/ask`
+
+### 3.1 What you get
+
+- **Ask your notes** in the sidebar opens `/ask` (Figma "02 Ask your notes").
+- Header: the document picker ("All documents (3)" or one document) and the **Explain like I'm new** switch (FR-13). Both are sent with each question.
+- Type a question, press Enter (Shift+Enter for a new line). Your question appears at once as a dark bubble; the answer streams in word by word. While it streams, Send turns into Stop.
+- Every [p.N] in an answer is a **yellow page tag** (FR-10). Click it: the **Source** panel opens on the right with the document, the page range, and the exact text of that excerpt. Tabs switch between the excerpts the answer cites. Escape or the X closes it. On a phone the panel covers the screen.
+- A question your notes do not cover gets the grey **That isn't in your notes** card (FR-11) with topic pills from your notes; a pill asks about that topic.
+- **Explain it simpler** under the last answer asks for the same answer again, in "explain like I'm new" style, and replaces it.
+- Not built from the Figma screen: "Make flashcards from this" (Phase 5), "Open full document" (there is no file viewer), and the highlighted sentence inside the source text (we know which excerpt an answer used, not which sentence).
+
+Files: `app/(app)/ask/page.tsx`, `components/ask/*`, `components/ui/citation.tsx`, `hooks/use-ask-chat.ts`, `hooks/queries/use-chunk.ts`, `services/chat.ts`.
+
+### 3.2 `useChat`: a hook that owns the conversation
+
+`useChat()` from `@ai-sdk/react` (the AI SDK's React package) keeps the list of messages and the request status, posts to `/api/chat`, and reads the stream from step 2, updating the last message as each event arrives. In RN terms: a custom hook around a socket, except each question is one HTTP request whose answer streams back.
+
+```ts
+const [transport] = useState(() => new DefaultChatTransport<ChatMessage>({ api: '/api/chat' }));
+return useChat<ChatMessage>({ transport, dataPartSchemas: { sources: ..., 'not-in-notes': ... } });
+```
+
+- `chat.messages`: every message has `role` and `parts`. A part is `{ type: 'text', text }` or one of our data parts (`data-sources`, `data-not-in-notes`).
+- `chat.status`: `submitted` (sent, nothing back yet: "Searching your notes..."), `streaming`, `ready`, `error`.
+- `chat.sendMessage({ text }, { body: { documentId, explainLikeNew } })`: the extra body fields go next to `messages`, exactly what `chatRequestSchema` in core expects.
+- `chat.regenerate({ body })` drops the last answer and asks again: that is "Explain it simpler" and "Try again".
+- `chat.stop()` aborts the request; the server sees the stream cancelled.
+
+Why this is not TanStack Query: a query caches a *finished* response under a key. A chat answer is never finished while you look at it, and it belongs to one conversation, not to a cache key. The source text behind a tag *is* a normal read, so that one is a query (`useChunk(id)`, cached forever: an excerpt's text never changes).
+
+The transport is created once in `useState`, so a re-render does not build a new one. The request goes to `/api/chat` on our own site, so `proxy.ts` adds the token from the cookie, like every other call. A 401 logs out the same way as a failed query (`endSession()` in `lib/query-client.ts`).
+
+**Typed data parts.** `ChatMessage = UIMessage<unknown, { sources: ChatSource[]; 'not-in-notes': NotInNotes }>` tells TypeScript what `data-sources` and `data-not-in-notes` hold, and `dataPartSchemas` checks them at runtime with the core schemas. Same rule as every service: never trust an API response without parsing it.
+
+### 3.3 From a [p.N] tag to the source text
+
+The server sends `data-sources` before the answer: the five excerpts it gave the model, each `{ id, documentTitle, pageStart, pageEnd }`. The model writes tags like `[p.4]`. So the browser needs to go from a page number back to an excerpt:
+
+1. `parseCitations(text)` (core, the same function the server uses for its citation check) finds every tag, its position and its pages.
+2. For each page, the excerpt whose page range contains it. That excerpt's `id` is what the tag opens.
+3. A tag for a page no excerpt covers stays plain grey text: the server logs it as an unsupported citation (NFR-3), and there is nothing to show.
+
+The panel then loads `GET /api/chunks/:id` (step 1). It shows the excerpt as stored, with one change for reading: PDF text keeps the line breaks of the printed page, so `toParagraphs()` rejoins lines and starts a new paragraph only after a sentence end. The words are untouched.
+
+The answer text is rendered as plain text, split into lines: a line starting `1.` becomes a numbered point (the round grey number from Figma), anything else a paragraph. No Markdown and no `dangerouslySetInnerHTML`: the prompt asks for plain text, and an answer can never inject HTML into the page.
+
+### 3.4 Layout: one page that is taller than the others
+
+Today and Documents are normal pages: padding, a 1104 px column, the window scrolls. The chat needs the opposite on a wide screen: the page is exactly the window's height (`lg:h-screen`), only the message list scrolls, the composer stays at the bottom, and the source panel is a 440 px column beside it.
+
+So the padding moved out of `app/(app)/layout.tsx` into `components/layout/page-container.tsx`, which Today and Documents now wrap themselves in. `/ask` does not.
+
+On a phone (below `lg`, 1024 px) the window scrolls as usual, the composer is `sticky bottom-0`, and the source panel is `fixed inset-0`: a full-screen sheet.
+
+The list follows the newest message while you are at the bottom. Once you scroll up to read, it stops pulling you down (`stuck` in `Conversation`).
+
+### 3.5 Small things worth knowing
+
+- **Explain like I'm new** is a `<button role="switch" aria-checked>`: screen readers announce "switch, on/off". The track and knob are drawn with CSS from Figma's Switch/Off (34 x 20, 16 px knob); on = `bg-pen`.
+- **The document picker** is a native `<select>` dressed as the Figma pill (`appearance-none` + our own chevron). The browser gives keyboard use, screen-reader support and the phone's own picker for free. Only ready documents are listed.
+- **Enter to send** checks `isComposing`: with an IME (Japanese, Chinese input), Enter confirms a word and must not send.
+- **The textarea grows** with its text using CSS `field-sizing: content`, no JavaScript.
+- **Live region:** only the status line ("Searching your notes", "Answering") is `aria-live`. Reading every streamed word aloud would be noise.
+- **Focus:** opening the source panel moves focus to its heading, so the next Tab is inside the panel; Escape closes it from anywhere.
+- **New tokens** in `globals.css`: `font-notes` (Source Serif 4, the Figma font for text from your notes, loaded with `next/font` in `app/layout.tsx`), `text-notes` (14/23), `rounded-sm` (6 px, the tabs).
+- **Privacy note** on Documents: Figma names only Google Gemini, but answers now go to Groq first, so the note names every provider.
+
+### 3.6 Checked in a browser (2026-12-11)
+
+Headless Edge, a new user with the Cellular respiration PDF, the real API and models through `proxy.ts`. 21 of 21 checks pass:
+
+| Check | Result |
+| --- | --- |
+| Sidebar link active, empty state, picker "All documents (1)" | pass |
+| Question bubble at once; first words of the answer | 0.55 to 0.67 s after Enter |
+| Answer has yellow tags and "from Cellular_respiration.pdf" | pass |
+| Tag opens the panel: title, "Pages 2-3 of 10", tabs, excerpt in the serif font; focus moved; Escape closes | pass |
+| Chocolate cake: "That isn't in your notes" + 3 topic pills | pass |
+| Explain switch on, a topic pill asks, answer in simple style | pass |
+| "Explain it simpler" replaces the last answer (still 3 answers) | pass |
+| 375 px: no sideways scroll; the panel covers the screen | pass |
+| `/documents` keeps its padding (`PageContainer`) | pass |
+
+### 3.7 Try it yourself
+
+1. Open http://localhost:3000/ask with at least one ready document.
+2. Ask something your notes answer, then click a yellow tag. Compare the text in the panel with the sentence it supports.
+3. Ask something they do not cover, then click one of the suggested topics.
+4. Turn on **Explain like I'm new**, ask again, and compare.
+5. Narrow the window below 1024 px (or use the device toolbar, F12) and open a tag.
+6. In DevTools, Network tab, click the `chat` request and open **EventStream**: the same events you saw with curl in step 2, now arriving in the browser.

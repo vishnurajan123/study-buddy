@@ -21,7 +21,7 @@ Phase 2 done and verified in a browser: login and register pages in the Figma th
 - Postgres runs in Docker (`docker compose up -d`), port 5433. Start Docker Desktop first.
 - The API dev server (`bun --watch`) does not reload when `core` changes: restart it after editing `core`.
 - Never write, print or ask for secrets (`JWT_SECRET`, DB passwords) in chat. Claude cannot read or edit `.env*` files; the user edits them.
-- git: branch `master`, no remote. Phase 1 and 2 are committed. Commit or push only when asked.
+- git: branch `master`, no remote. Work is committed step by step. Commit or push only when asked.
 
 Phase 3 done (plan approved 2026-12-10, one commit per step; walkthrough `docs/phase-3-ingestion.md`):
 1. Upload + document management: DONE and verified (API e2e with two users, browser test), committed. Documents stay `processing` until step 2.
@@ -33,7 +33,8 @@ Phase 3 done (plan approved 2026-12-10, one commit per step; walkthrough `docs/p
 Phase 4 in progress (plan approved 2026-12-11, one commit per step; walkthrough `docs/phase-4-chat.md`). Decisions: chat answers from Groq first (Gemini, OpenRouter fallbacks); eval set = 3 Wikipedia PDFs in `server/eval/`; chats not saved (no tables in the SRS).
 1. Vector search + `GET /api/chunks/:id` + `bun run eval`: DONE and verified, committed. Baseline vector only: hit rate@5 83% (25/30), @1 57%, MRR 0.68. Vector distance cannot gate "not in notes" (ranges overlap); the gate needs the reranker (step 4).
 2. Streaming `POST /api/chat`: DONE and verified, committed. First word 0.6 to 0.8 s via Groq through proxy.ts. Fixes found: Next gzip buffered the SSE stream (fixed with `Cache-Control: no-cache, no-transform`), gpt-oss reasoning chunks dropped + `reasoningEffort: 'low'`, answer style moved after the question (ignored in the system prompt), CJK brackets in citations. Groq free tier 8,000 tokens/min = about 3 questions a minute.
-3. Next: Ask page `/ask` (useChat from `@ai-sdk/react` 4.0.200, matches `ai` 7.1.4). 4. Keyword search + RRF + reranker + query rewrite. 5. Checkpoint.
+3. Ask page `/ask`: DONE and verified (browser 21/21 with real models, 375 px), not committed yet. `useChat` (`@ai-sdk/react` 4.0.200 pinned, it needs exactly `ai` 7.1.4), page tags -> source panel, not-in-notes card, Explain switch, "Explain it simpler" = `regenerate`. Not built: "Make flashcards from this" (Phase 5), "Open full document", highlighted sentence.
+4. Next: keyword search + RRF + reranker + query rewrite. 5. Checkpoint.
 - Open issue: Gemini free tier = 20 requests/day (`gemini-3.8-flash`); Groq's TPM limit refuses topics prompts for ~30-page documents (413); so long documents can end up without topics.
 
 ## Structure
@@ -86,14 +87,15 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 ### client (`client/src`)
 
 ```
-app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /documents)
-components/<page>/      UI, one folder per page (home/ = Today, documents/, login/, register/)
-components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links; variants incl. danger), TextField, TextArea, PasswordField, FormAlert, Logo, CardStack, Dialog (native <dialog>), StatusBadge, MaskIcon
-components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUser (client)
+app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /ask, /documents)
+components/<page>/      UI, one folder per page (home/ = Today, ask/, documents/, login/, register/)
+components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links; variants incl. danger), TextField, TextArea, PasswordField, FormAlert, Logo, CardStack, Dialog (native <dialog>), StatusBadge, MaskIcon, Citation (yellow [p.N] button)
+components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUser (client); PageContainer (padding + 1104px column; /ask does not use it, it is full height)
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
-services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts
+services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts, chat.ts (ChatMessage type, getChunk, readChatError)
 actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
-hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts (polls every 2 s while a document is processing), use-document.ts (one document + topics)
+hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts (polls every 2 s while a document is processing), use-document.ts (one document + topics), use-chunk.ts (source text)
+hooks/use-ask-chat.ts   useChat() for /api/chat (streaming conversation, not a cached read; data parts checked with core schemas; 401 -> endSession())
 hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts, use-upload-document.ts, use-paste-notes.ts, use-rename-document.ts, use-delete-document.ts
 lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts, check-upload.ts
 proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
@@ -101,7 +103,7 @@ public/icons/           SVGs downloaded from Figma
 ```
 
 - **Auth (client):** the JWT lives only in the httpOnly cookie `sb_session` (SameSite=Lax, maxAge = token TTL), set by the Server Actions in `actions/auth.ts`. Browser code never sees the token. The browser calls `/api/...` on :3000; `proxy.ts` rewrites to `API_URL` and sets `Authorization: Bearer <cookie>` (strips the browser's own Cookie/Authorization). `proxy.ts` only checks the cookie exists (optimistic); NestJS verifies it. A 401 from any query runs `logoutUser()` + full reload of `/login` (`lib/query-client.ts`). Server Actions return `{ ok, message }` instead of throwing (Next hides thrown messages in production); `services/auth.ts` turns that back into a throw.
-- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display`, `font-heading`), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`; where one icon needs several colours, use it as a CSS mask with `bg-current` (`components/ui/mask-icon.tsx`). Figma's SVG exports can mix stroke colours; check them.
+- **Design:** use the `@theme` tokens in `globals.css` (`bg-pen`, `text-ink-secondary`, `border-line-strong`, `rounded-sm/md/lg/xl`, `text-h1/h2/h3/body/body-sm/label/caption/display/notes`, `font-heading`, `font-notes` = Source Serif 4 for text quoted from notes), never raw hex or Tailwind's default palette. Highlighter yellow (`bg-marker`) is reserved for content from the student's notes (citations). Primary button = one per view. Icons: download from Figma into `public/icons/`, render with `next/image`; where one icon needs several colours, use it as a CSS mask with `bg-current` (`components/ui/mask-icon.tsx`). Figma's SVG exports can mix stroke colours; check them.
 - **Forms:** React Hook Form + `zodResolver(<core schema>)`, `noValidate` and `method="post"` on the `<form>` (a submit before hydration must never put a password in the URL).
 
 - Read `client/AGENTS.md`: this Next.js is newer than training data; check `node_modules/next/dist/docs/` before writing Next code. Notable: `middleware.ts` is now `proxy.ts`; `cacheComponents` is on, so uncached server fetches need `<Suspense>`.

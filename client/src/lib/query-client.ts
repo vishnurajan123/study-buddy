@@ -11,8 +11,9 @@ function isUnauthorized(error: unknown): boolean {
 // A 401 from any query means the cookie's token is no longer accepted (expired, or the user
 // was deleted). Delete the cookie first, otherwise proxy.ts would bounce /login straight back
 // to the page we are leaving, then do a full page load of /login so every cache starts empty.
+// Also used by the chat page (its requests do not go through TanStack Query).
 let endingSession = false;
-async function endSession() {
+export async function endSession() {
   if (endingSession) return; // several queries can fail at once; log out only once
   endingSession = true;
   await logoutUser();
