@@ -10,6 +10,7 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
 import { DocumentsModule } from './documents/documents.module.ts';
 import { QueueModule } from './queue/queue.module.ts';
+import { LlmModule } from './llm/llm.module.ts';
 import { UsersModule } from './users/users.module.ts';
 
 // The root module: Nest starts here and builds everything these imports need.
@@ -32,6 +33,7 @@ import { UsersModule } from './users/users.module.ts';
       }),
     }),
     QueueModule, // BullMQ's Redis connection, used by the ingestion queue
+    LlmModule, // language models (Gemini, then Groq / OpenRouter), global AiService
     DocumentsModule, // also brings in IngestionModule (the queue and its worker)
   ],
   controllers: [AppController],

@@ -8,6 +8,7 @@ import { useDocuments } from '@/hooks/queries/use-documents';
 import { getErrorMessage } from '@/services/api';
 import { DeleteDialog, RenameDialog } from './document-dialogs';
 import { RowMenu } from './row-menu';
+import { TopicsDialog } from './topics-dialog';
 
 // Figma "Document table": the student's documents with pages, topics, status and date (FR-5, FR-7).
 // A real <table>: screen readers announce rows and column names without any extra ARIA.
@@ -24,7 +25,7 @@ const COLUMNS = [
 const CELL = 'px-2 first:pl-5 last:pr-5';
 
 // Which dialog is open, for which document. null = none.
-type Action = { kind: 'rename' | 'delete'; doc: DocumentDto } | null;
+type Action = { kind: 'rename' | 'delete' | 'topics'; doc: DocumentDto } | null;
 
 export function DocumentTable() {
   const documents = useDocuments();
@@ -61,6 +62,7 @@ export function DocumentTable() {
 
       <RenameDialog doc={action?.kind === 'rename' ? action.doc : null} onClose={() => setAction(null)} />
       <DeleteDialog doc={action?.kind === 'delete' ? action.doc : null} onClose={() => setAction(null)} />
+      <TopicsDialog doc={action?.kind === 'topics' ? action.doc : null} onClose={() => setAction(null)} />
     </div>
   );
 }
@@ -90,7 +92,20 @@ function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: A
         </div>
       </td>
       <td className={CELL}>{doc.pageCount ?? '-'}</td>
-      <td className={CELL}>-</td>
+      <td className={CELL}>
+        {doc.topicCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => onAction({ kind: 'topics', doc })}
+            aria-label={`Show the ${doc.topicCount} topics of ${doc.title}`}
+            className="rounded-sm font-semibold text-pen underline-offset-2 hover:underline"
+          >
+            {doc.topicCount}
+          </button>
+        ) : (
+          '-'
+        )}
+      </td>
       <td className={CELL}>
         <StatusBadge status={doc.status} />
       </td>

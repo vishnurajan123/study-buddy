@@ -46,9 +46,26 @@ export const documents = pgTable(
   (t) => [index('documents_user_id_idx').on(t.userId)],
 );
 
+// FR-8: a named group of a document's chunks, made by the language model during processing.
+// Flashcards, quizzes and mastery (Phases 5 and 6) work per topic.
+export const topics = pgTable(
+  'topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(), // order of appearance in the document
+    name: text('name').notNull(),
+    summary: text('summary').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('topics_document_id_idx').on(t.documentId, t.position)],
+);
+
 // A piece of a document's text, about 500 tokens, the unit that search (Phase 4) and card
 // generation (Phase 5) work with. page_start/page_end power the [p.N] citations (FR-4, FR-10).
-// embedding: the chunk's meaning as 384 numbers (bge-small-en-v1.5), for search. Step 4 adds the topic.
+// embedding: the chunk's meaning as 384 numbers (bge-small-en-v1.5), for search. topic_id: its topic.
 export const chunks = pgTable(
   'chunks',
   {
@@ -58,6 +75,9 @@ export const chunks = pgTable(
       .notNull()
       .references(() => documents.id, { onDelete: 'cascade' }),
     position: integer('position').notNull(), // 0, 1, 2 ... order within the document
+    // Null when grouping into topics failed (the document is still usable for search).
+    // set null: deleting a topic alone keeps its chunks. Deleting the document removes both anyway.
+    topicId: uuid('topic_id').references(() => topics.id, { onDelete: 'set null' }),
     pageStart: integer('page_start').notNull(),
     pageEnd: integer('page_end').notNull(),
     text: text('text').notNull(),
@@ -67,6 +87,7 @@ export const chunks = pgTable(
   },
   (t) => [
     index('chunks_document_id_idx').on(t.documentId, t.position),
+    index('chunks_topic_id_idx').on(t.topicId), // "the chunks of this topic" (cards, quizzes)
     // HNSW: an index for "nearest vectors" searches (Phase 4), so a search does not compare the
     // question with every chunk one by one. vector_cosine_ops = closeness measured by angle (cosine).
     index('chunks_embedding_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
@@ -77,3 +98,4 @@ export const chunks = pgTable(
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Chunk = typeof chunks.$inferSelect;
+export type Topic = typeof topics.$inferSelect;

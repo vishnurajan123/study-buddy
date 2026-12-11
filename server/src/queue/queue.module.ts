@@ -19,6 +19,8 @@ RedisConnection.clientFactory = ({ url, ...options }) =>
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         connection: { url: config.getOrThrow<string>('REDIS_URL') },
+        // Key prefix in Redis ("bull:ingestion:..."). Tests use another one (vitest.config.ts).
+        prefix: config.get('QUEUE_PREFIX', 'bull'),
       }),
     }),
   ],

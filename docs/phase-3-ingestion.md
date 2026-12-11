@@ -5,7 +5,7 @@ Phase 3 turns uploaded files into searchable study material. It is built in five
 1. **Upload and document management**: upload, paste, list, rename, delete. *Done.*
 2. **Processing in the background**: queue, text extraction per page, chunks, empty-page detection. *Done.*
 3. **Embeddings**: each chunk becomes a vector, computed locally. *Done.*
-4. Topics: an LLM groups each document into 5 to 15 topics.
+4. **Topics**: an LLM groups each document into 5 to 15 topics. *Done.*
 5. Checkpoint: a 50-page PDF is ready in under 2 minutes.
 
 
@@ -226,3 +226,56 @@ A generated 50-page PDF (about 14,600 words, 47 chunks): extract 0.3 s, chunk 0.
 1. Upload a PDF, then in `bun run db:studio` look at a chunk's `embedding`: 384 numbers between about -0.2 and 0.2.
 2. Run `bun run test:e2e` in `server`: `embeddings.e2e-spec.ts` asks "What happens to disorder in a closed-off system over time?" and checks that the entropy chunk is the closest of three, though the question never says "entropy".
 3. In psql (`docker exec -it studybuddy-postgres psql -U studybuddy`), compare two chunks: `select a.position, b.position, 1 - (a.embedding <=> b.embedding) as similarity from chunks a, chunks b where a.id < b.id limit 5;` (`<=>` is pgvector's cosine distance; 1 minus it is the similarity).
+
+## Step 4: topics
+
+### 4.1 What you get
+
+- When processing finishes, each document has **5 to 15 topics** (fewer for a short note: never more topics than chunks). The **Topics** column of the table shows how many; click the number to see them, each with a one-line summary and its pages.
+- Every chunk belongs to exactly one topic (`chunks.topic_id`). Flashcards (Phase 5), quizzes and mastery (Phase 6) work per topic.
+- If no language model answers (bad key, quota used up everywhere), the document is still **Ready**, without topics: search works without them. The worker log says why.
+
+### 4.2 The language model setup (`src/llm/`)
+
+- **`@nestjs/ai`** wraps the **AI SDK** (`ai`), a library with one interface for many providers. Each provider package (`@ai-sdk/google`, `@ai-sdk/groq`, `@openrouter/ai-sdk-provider`) translates it to that provider's API, so our code never mentions Gemini directly. RN comparison: one component, a separate iOS and Android implementation behind it.
+- **`llm.models.ts`** registers models by name from the keys in `server/.env`: `gemini` (`GEMINI_API_KEY`, model `GEMINI_MODEL`, default `gemini-flash-latest`), `groq` (`GROQ_API_KEY`), `openrouter` (`OPENROUTER_API_KEY` + `OPENROUTER_MODEL`). `default` is the first one present, with the others as its **fallback** (NFR-6): when a call fails after its retries, `@nestjs/ai` tries the next model by itself. With only a Gemini key there is no fallback, which is fine.
+- **`llm.module.ts`**: `AiModule.forRootAsync({ isGlobal: true })`, so any service can inject `AiService`. Calls are retried once (2 attempts) and time out after 60 s: few retries, so a used-up quota (429) moves on to the next provider quickly (SRS 8.4).
+
+### 4.3 Grouping a document (`src/topics/`)
+
+1. **Prompt** (`grouping.ts`): instructions ("make between 5 and 15 topics, every excerpt in exactly one, name them after the subject, not 'Introduction'") and a numbered list of **previews**: the first ~400 characters of each chunk with its pages, `[3] (p. 4-5) The Krebs cycle…`. Previews, not whole chunks, keep a long book's prompt small (about 30,000 tokens at most).
+2. **Structured output**: `ai.generateObject({ schema: topicGroupingSchema })`. The Zod schema (in `core/src/topics.ts`) is sent to the model as **JSON Schema**, a description of the JSON it must answer, and the answer is checked against it. The `.describe()` texts in the schema reach the model too. An answer that does not match is asked for once more (`AiOutputError`, SRS 8.3).
+3. **Clean** (`cleanGrouping`): models make small mistakes. Excerpt numbers that do not exist are dropped, a topic named twice is merged, an empty name is dropped, long names are cut, more than 15 topics are cut to 15. The schema is deliberately loose for this reason: a strict one would fail the whole call over a 16th topic.
+4. **Assign** (`assignChunks`): each topic's "name. summary" is embedded with the same local model as the chunks. A chunk listed by one topic goes to it; a chunk listed by several, or by none, goes to the topic whose vector is closest to its own. So every chunk ends up in exactly one topic, by meaning.
+5. **Finalize**: topics left with no chunks are dropped; the rest are numbered in order of appearance.
+
+`IngestionService` runs this after embedding and before the save transaction (a network call must not hold the database). The transaction then inserts the topics (with ids made in code, so each chunk can point at its topic in the same INSERT) and the chunks with their `topic_id`.
+
+**Database** (migration `0005_topics`): table `topics` (`document_id` cascade, position, name, summary), `chunks.topic_id` (`ON DELETE SET NULL`) with an index. Like 0004, it sends ready documents back to `processing` so they get topics.
+
+**API**: `GET /documents` adds `topicCount` to each document (a subquery: count the topics of each row). `GET /documents/:id` adds `topics`, each with `pageStart`, `pageEnd` and `chunkCount` from its chunks (SQL `GROUP BY` with `min`, `max`, `count`).
+
+### 4.4 Tests without a real model
+
+Tests never call Gemini: that would use your quota and give different answers each run.
+
+- `test/create-app.ts` boots every e2e app with `FakeModel` from `@nestjs/ai/testing` in place of the `default` model. It answers like a model would: the excerpts split into "Topic one" and "Topic two". A document containing `FAIL-TOPICS` gets a provider error instead (the "ready without topics" test).
+- `vitest.config.ts` sets environment variables for tests: a fake `GEMINI_API_KEY` and empty fallback keys (a safety net: even a forgotten override cannot reach a real model), `QUEUE_PREFIX=test` (the tests' jobs live under other Redis keys, so the dev server's worker never takes them), and `INGESTION_RECOVERY=off`.
+- Unit tests: `grouping.spec.ts` (prompt, cleaning, assignment, ordering) and `llm.models.spec.ts` (which providers are registered, in which fallback order).
+
+### 4.5 Three bugs the tests found
+
+- **Every topic count was 0.** The count was a hand-written SQL subquery. In a one-table query Drizzle writes column names without their table, so `documents.id` became `"id"`, which inside the subquery means `topics.id`. Drizzle's own `db.$count(topics, ...)` writes `"documents"."id"`. Printing the generated SQL (`.toSQL()`) found it.
+- **A test processed a real document.** Tests and the dev server share the database. Each test app ran recovery on start-up, which queued *every* stuck document, and a test worker gave the real document fake topics. Now tests turn start-up recovery off, and the recovery test calls `requeueStuck(userId)` for its own user only.
+- **A test PDF with one very long line had no text.** pdf.js did not read a 2,300-character line; the test now uses short lines, like real PDFs.
+
+### 4.6 Speed, measured with real Gemini
+
+Each topics call took between 5 and 37 seconds, although the prompts were tiny (115 to 405 tokens). Embedding the same documents took under 0.2 s. The output counts are high for so few topics (up to 847 tokens for 3), which suggests the model "thinks" before it answers; not verified yet. Step 5 measures a 50-page PDF against the 2-minute target and looks at turning the thinking down.
+
+### 4.7 Try it yourself
+
+1. Upload a PDF of lecture notes; when it is Ready, click the number in the Topics column.
+2. The API terminal shows the model call, for example (a real line from testing): `Topics for "lecture.pdf": 1 from google.generative-ai/gemini-flash-latest (153 tokens in, 298 out)`.
+3. In psql: `select t.name, count(c.id) from topics t join chunks c on c.topic_id = t.id group by t.name;`
+4. NFR-6 check (needs a Groq key): put a wrong `GEMINI_API_KEY` in `server/.env`, restart, upload: the log shows Groq answering instead.

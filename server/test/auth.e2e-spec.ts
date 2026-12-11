@@ -1,13 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { Test, type TestingModule } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { authResponseSchema } from 'core';
-import { AppModule } from '../src/app.module.ts';
-import { configureApp } from '../src/app.setup.ts';
+import { createTestApp } from './create-app.ts';
 import type { Database } from '../src/db/db.module.ts';
 import { users } from '../src/db/schema.ts';
 
@@ -24,10 +22,7 @@ describe('Auth (e2e)', () => {
   const password = 'correct horse battery';
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleFixture.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
   });
 
   afterAll(async () => {

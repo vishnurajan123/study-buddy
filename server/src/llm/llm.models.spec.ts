@@ -1,0 +1,36 @@
+import type { ConfigService } from '@nestjs/config';
+import { buildModels } from './llm.models.ts';
+
+// The fallback order of NFR-6, from whichever keys are set. No network: the models are only built.
+// A stand-in config that knows only these values: a real ConfigService also reads process.env,
+// where the test setup puts a fake Gemini key (vitest.config.ts), so "no key" could not be tested.
+const models = (env: Record<string, string>) =>
+  buildModels({ get: (key: string, fallback?: unknown) => env[key] ?? fallback } as ConfigService);
+
+describe('buildModels', () => {
+  it('uses Gemini alone when only its key is set', () => {
+    const result = models({ GEMINI_API_KEY: 'k' });
+    expect(Object.keys(result).sort()).toEqual(['default', 'gemini']);
+    expect(result.default!.fallback).toBeUndefined();
+  });
+
+  it('falls back from Gemini to Groq to OpenRouter, in that order', () => {
+    const result = models({
+      GEMINI_API_KEY: 'k',
+      GROQ_API_KEY: 'k',
+      OPENROUTER_API_KEY: 'k',
+      OPENROUTER_MODEL: 'some/model:free',
+    });
+    expect(result.default!.model).toBe(result.gemini!.model);
+    expect(result.default!.fallback).toEqual(['groq', 'openrouter']);
+  });
+
+  it('skips a provider without a key, or OpenRouter without a model name', () => {
+    const result = models({ GEMINI_API_KEY: '', GROQ_API_KEY: 'k', OPENROUTER_API_KEY: 'k' });
+    expect(Object.keys(result).sort()).toEqual(['default', 'groq']);
+  });
+
+  it('refuses to start with no provider at all', () => {
+    expect(() => models({})).toThrow(/GEMINI_API_KEY/);
+  });
+});

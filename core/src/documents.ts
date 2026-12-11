@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { topicSchema } from './topics.ts';
 
 // Limits from the SRS (FR-3, NFR-10). The client checks them before uploading (fast feedback);
 // the server checks them again, because a request can come from anywhere, not only our UI.
@@ -28,12 +29,17 @@ export const documentSchema = z.object({
   pageCount: z.number().int().nullable(), // null until processing has counted the pages
   error: z.string().nullable(), // why processing failed, written for the student
   emptyPages: z.array(z.number().int()), // FR-6: pages with no selectable text (1-based); [] = none
+  topicCount: z.number().int(), // FR-8: 0 while processing, or if grouping into topics failed
   createdAt: z.string(), // ISO date string
 });
 export type DocumentDto = z.infer<typeof documentSchema>;
 
 // Response of GET /api/documents, newest first.
 export const documentListSchema = z.array(documentSchema);
+
+// GET /documents/:id: one document with its topics (FR-8).
+export const documentDetailSchema = documentSchema.extend({ topics: z.array(topicSchema) });
+export type DocumentDetailDto = z.infer<typeof documentDetailSchema>;
 
 const title = z.string().trim().min(1, 'Give it a title').max(200, 'Use at most 200 characters');
 

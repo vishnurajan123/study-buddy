@@ -19,6 +19,7 @@ import {
   pasteNotesSchema,
   renameDocumentSchema,
   uploadFieldsSchema,
+  type DocumentDetailDto,
   type DocumentDto,
   type PasteNotesInput,
   type PublicUser,
@@ -43,7 +44,7 @@ export class DocumentsController {
   }
 
   @Get(':id')
-  get(@CurrentUser() user: PublicUser, @Param('id', id) docId: string): Promise<DocumentDto> {
+  get(@CurrentUser() user: PublicUser, @Param('id', id) docId: string): Promise<DocumentDetailDto> {
     return this.documents.get(user.id, docId);
   }
 

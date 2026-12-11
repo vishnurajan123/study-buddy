@@ -2,27 +2,27 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { StorageDisk } from '@nestjs/storage';
 import { asc, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { authResponseSchema, documentSchema, type DocumentDto } from 'core';
-import { AppModule } from '../src/app.module.ts';
-import { configureApp } from '../src/app.setup.ts';
+import { authResponseSchema, documentDetailSchema, documentListSchema, documentSchema, type DocumentDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
+import { FAIL_TOPICS_MARKER, createTestApp } from './create-app.ts';
 import { chunks, documents, users } from '../src/db/schema.ts';
 import { IngestionRecovery } from '../src/ingestion/ingestion.recovery.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
-// The whole pipeline: upload -> queue (Redis) -> worker -> chunks + embeddings in Postgres -> status.
+// The whole pipeline: upload -> queue (Redis) -> worker -> chunks + embeddings + topics in Postgres -> status.
+// The language model is a fake (create-app.ts): two topics, "Topic one" and "Topic two".
 // Needs Docker's Postgres and Redis running.
 describe('Ingestion (e2e)', () => {
   let app: INestApplication<App>;
   let db: Database;
   let token: string;
+  let userId: string;
   const email = `e2e-${randomUUID()}@example.com`;
 
   const upload = async (file: Buffer, name: string) =>
@@ -37,10 +37,10 @@ describe('Ingestion (e2e)', () => {
     );
 
   // Polls GET /documents/:id like the UI does, until the worker has finished.
-  const waitUntilProcessed = async (id: string): Promise<DocumentDto> => {
+  const waitUntilProcessed = async (id: string): Promise<DocumentDetailDto> => {
     for (let i = 0; i < 100; i++) {
       const res = await request(app.getHttpServer()).get(`/api/documents/${id}`).set('Authorization', `Bearer ${token}`);
-      const doc = documentSchema.parse(res.body);
+      const doc = documentDetailSchema.parse(res.body);
       if (doc.status !== 'processing') return doc;
       await new Promise((r) => setTimeout(r, 200));
     }
@@ -51,16 +51,13 @@ describe('Ingestion (e2e)', () => {
     db.select().from(chunks).where(eq(chunks.documentId, id)).orderBy(asc(chunks.position));
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleFixture.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
     db = app.get<Database>(getDrizzleToken());
     const res = await request(app.getHttpServer())
       .post('/api/auth/register')
       .send({ email, password: 'correct horse battery' })
       .expect(201);
-    token = authResponseSchema.parse(res.body).accessToken;
+    ({ accessToken: token, user: { id: userId } } = authResponseSchema.parse(res.body));
   });
 
   afterAll(async () => {
@@ -96,6 +93,39 @@ describe('Ingestion (e2e)', () => {
     expect(all).toContain('Gibbs free energy');
     expect(all).not.toContain('Thermodynamics - Lecture 5'); // header removed
     expect(all).not.toMatch(/Page \d of 4/); // footer removed
+
+    // Step 4: one chunk, so one topic, covering the pages of that chunk.
+    expect(doc.topicCount).toBe(1);
+    expect(doc.topics).toEqual([
+      { id: expect.any(String), name: 'Topic one', summary: 'Everything.', pageStart: 1, pageEnd: 4, chunkCount: 1 },
+    ]);
+    expect(rows[0]!.topicId).toBe(doc.topics[0]!.id);
+  });
+
+  it('groups a longer document into topics; every chunk gets one, and the list shows the count (FR-8)', async () => {
+    const sentence = 'The Krebs cycle oxidises acetyl-CoA to carbon dioxide and makes NADH for the electron chain. ';
+    const pdf = makePdf(Array.from({ length: 6 }, () => Array.from({ length: 25 }, () => sentence))); // 25 lines a page
+    const doc = await waitUntilProcessed((await upload(pdf, 'krebs.pdf')).id);
+    const rows = await chunksOf(doc.id);
+    expect(rows.length).toBeGreaterThan(2);
+    expect(doc.topics.map((t) => t.name)).toEqual(['Topic one', 'Topic two']);
+    expect(doc.topics.reduce((sum, t) => sum + t.chunkCount, 0)).toBe(rows.length);
+    expect(rows.every((r) => r.topicId !== null)).toBe(true);
+    expect(doc.topics[0]!.pageStart).toBe(1);
+
+    const list = documentListSchema.parse(
+      (await request(app.getHttpServer()).get('/api/documents').set('Authorization', `Bearer ${token}`)).body,
+    );
+    expect(list.find((d) => d.id === doc.id)!.topicCount).toBe(2);
+  });
+
+  it('keeps the document ready, without topics, when every language model fails', async () => {
+    const pdf = makePdf([[`Notes about osmosis and diffusion. ${FAIL_TOPICS_MARKER}`]]);
+    const doc = await waitUntilProcessed((await upload(pdf, 'no-topics.pdf')).id);
+    expect(doc).toMatchObject({ status: 'ready', topicCount: 0, topics: [] });
+    const rows = await chunksOf(doc.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.topicId).toBeNull(); // searchable, just not in a topic
   });
 
   it('fails a PDF with no text at all (a scanned PDF, FR-6)', async () => {
@@ -138,7 +168,7 @@ describe('Ingestion (e2e)', () => {
     await db.delete(chunks).where(eq(chunks.documentId, doc.id));
     await db.update(documents).set({ status: 'processing' }).where(eq(documents.id, doc.id));
 
-    await app.get(IngestionRecovery).onApplicationBootstrap(); // what runs on start-up
+    await app.get(IngestionRecovery).requeueStuck(userId); // what start-up runs, for this test's user only
     expect((await waitUntilProcessed(doc.id)).status).toBe('ready');
     expect((await chunksOf(doc.id)).length).toBe(1);
   });

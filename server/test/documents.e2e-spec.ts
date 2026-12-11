@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { StorageDisk } from '@nestjs/storage';
@@ -7,9 +6,8 @@ import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { authResponseSchema, DOCUMENT_MAX_BYTES, documentListSchema, documentSchema } from 'core';
-import { AppModule } from '../src/app.module.ts';
-import { configureApp } from '../src/app.setup.ts';
 import type { Database } from '../src/db/db.module.ts';
+import { createTestApp } from './create-app.ts';
 import { documents, users } from '../src/db/schema.ts';
 
 // Documents API end to end: real app, real database, real storage disk (server/storage).
@@ -39,10 +37,7 @@ describe('Documents (e2e)', () => {
     (await db.select({ key: documents.filePath }).from(documents).where(eq(documents.id, id)))[0]?.key;
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleFixture.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
     db = app.get<Database>(getDrizzleToken());
     disk = app.get(StorageDisk);
     alice = await register();

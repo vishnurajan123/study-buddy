@@ -1,6 +1,8 @@
 import {
+  documentDetailSchema,
   documentListSchema,
   documentSchema,
+  type DocumentDetailDto,
   type DocumentDto,
   type PasteNotesInput,
   type RenameDocumentInput,
@@ -13,6 +15,12 @@ import { api } from './api';
 export async function listDocuments(): Promise<DocumentDto[]> {
   const { data } = await api.get('/documents');
   return documentListSchema.parse(data);
+}
+
+// One document with its topics (FR-8).
+export async function getDocument(id: string): Promise<DocumentDetailDto> {
+  const { data } = await api.get(`/documents/${id}`);
+  return documentDetailSchema.parse(data);
 }
 
 // A file goes as multipart/form-data, the format an HTML file form uses. With a FormData body,

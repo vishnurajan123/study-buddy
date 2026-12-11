@@ -1,21 +1,23 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, StorageFileNotFoundError } from '@nestjs/storage';
+import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { Database } from '../db/db.module.ts';
 import { EmbeddingService } from '../embeddings/embedding.service.ts';
-import { chunks, documents, type Document } from '../db/schema.ts';
+import { chunks, documents, topics, type Document } from '../db/schema.ts';
+import type { TopicResult } from '../topics/grouping.ts';
+import { TopicsService } from '../topics/topics.service.ts';
 import { chunkPages } from './chunk.ts';
 import { hasText, removeRepeatedLines } from './clean.ts';
 import { UnreadableDocumentError, extractPages } from './extract.ts';
 
-// Turns one uploaded document into chunks and sets its status (FR-4, FR-5, FR-6):
+// Turns one uploaded document into chunks and topics and sets its status (FR-4 to FR-6, FR-8):
 //
-//   processing --(text found)------> ready   (+ pageCount, emptyPages, chunks with embeddings)
+//   processing --(text found)------> ready   (+ pageCount, emptyPages, chunks with embeddings, topics)
 //              \-(no text / broken)-> failed  (+ error: a sentence for the student)
 //
 // Runs inside the queue worker (ingestion.processor.ts), never inside an HTTP request.
-// Step 4 adds topics before the document becomes ready.
 @Injectable()
 export class IngestionService {
   private readonly logger = new Logger(IngestionService.name);
@@ -24,6 +26,7 @@ export class IngestionService {
     @InjectDrizzle() private readonly db: Database,
     private readonly files: StorageDisk,
     private readonly embeddings: EmbeddingService,
+    private readonly topicsService: TopicsService,
   ) {}
 
   async process(documentId: string): Promise<void> {
@@ -62,6 +65,13 @@ export class IngestionService {
     const vectors = await this.embeddings.embed(drafts.map((c) => c.text));
     const embedMs = Date.now() - embedStarted;
 
+    // Topics: one call to the language model (a network call, so also outside the transaction).
+    const topicsStarted = Date.now();
+    const grouping = await this.groupIntoTopics(doc, drafts, vectors);
+    const topicsMs = Date.now() - topicsStarted;
+    // Our own ids, so each chunk can point at its topic in the same INSERT.
+    const topicIds = grouping?.topics.map(() => randomUUID()) ?? [];
+
     // One transaction: the chunks and the "ready" status are saved together or not at all.
     // Deleting old chunks first makes a retried job safe to run twice.
     const saved = await this.db.transaction(async (tx) => {
@@ -76,9 +86,18 @@ export class IngestionService {
       if (!stillThere) return false;
 
       await tx.delete(chunks).where(eq(chunks.documentId, doc.id));
+      await tx.delete(topics).where(eq(topics.documentId, doc.id));
+      if (grouping) {
+        await tx.insert(topics).values(grouping.topics.map((t, i) => ({ id: topicIds[i]!, documentId: doc.id, position: i, ...t })));
+      }
       for (let i = 0; i < drafts.length; i += 500) {
         // Batches: one INSERT with thousands of rows can exceed Postgres's limit on query parameters.
-        await tx.insert(chunks).values(drafts.slice(i, i + 500).map((c, j) => ({ ...c, documentId: doc.id, embedding: vectors[i + j]! })));
+        await tx.insert(chunks).values(drafts.slice(i, i + 500).map((c, j) => ({
+            ...c,
+            documentId: doc.id,
+            embedding: vectors[i + j]!,
+            topicId: grouping ? topicIds[grouping.chunkTopic[i + j]!]! : null,
+          })),);
       }
       await tx
         .update(documents)
@@ -94,8 +113,21 @@ export class IngestionService {
     // NFR-5 asks for job timing logs: a 50-page PDF should be ready within 2 minutes.
     this.logger.log(
       `Processed "${doc.title}" (${doc.id}): ${pages.length} pages, ${emptyPages.length} empty, ` +
-        `${drafts.length} chunks in ${Date.now() - started} ms (embedding ${embedMs} ms)`,
+        `${drafts.length} chunks, ${topicIds.length} topics in ${Date.now() - started} ms ` +
+        `(embedding ${embedMs} ms, topics ${topicsMs} ms)`,
     );
+  }
+
+  // Topics are worth having but not worth losing the document over: if every model fails (quota
+  // used up everywhere, no network), the document is still ready for search, without topics.
+  // The worker log says why. Retrying the whole job would only spend more quota on the same error.
+  private async groupIntoTopics(doc: Document, drafts: { text: string; pageStart: number; pageEnd: number }[], vectors: number[][]): Promise<TopicResult | null> {
+    try {
+      return await this.topicsService.group(doc.title, drafts, vectors);
+    } catch (err) {
+      this.logger.warn(`No topics for "${doc.title}" (${doc.id}): ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
   }
 
   async markFailed(documentId: string, message: string): Promise<void> {

@@ -4,10 +4,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, type StoredUpload } from '@nestjs/storage';
 import type { Queue } from 'bullmq';
-import { and, desc, eq } from 'drizzle-orm';
-import type { DocumentDto, DocumentSource, PasteNotesInput } from 'core';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import type { DocumentDetailDto, DocumentDto, DocumentSource, PasteNotesInput, TopicDto } from 'core';
 import type { Database } from '../db/db.module.ts';
-import { documents, type Document } from '../db/schema.ts';
+import { chunks, documents, topics, type Document } from '../db/schema.ts';
 import { INGESTION_QUEUE, type IngestionJob } from '../ingestion/ingestion.queue.ts';
 import { SOURCE_BY_TYPE, TEXT_TYPE, WRONG_TYPE_MESSAGE, baseType, titleFromFileName } from './upload.ts';
 
@@ -29,18 +29,35 @@ export class DocumentsService {
   ) {}
 
   async list(userId: string): Promise<DocumentDto[]> {
+    // { doc: documents } selects every column of the table into a nested object, next to the count.
     const rows = await this.db
-      .select()
+      .select({ doc: documents, topicCount: this.topicCount() })
       .from(documents)
       .where(eq(documents.userId, userId))
       .orderBy(desc(documents.createdAt));
-    return rows.map(toDocumentDto);
+    return rows.map(({ doc, topicCount }) => toDocumentDto(doc, topicCount));
   }
 
-  async get(userId: string, id: string): Promise<DocumentDto> {
+  // One document with its topics (FR-8), each with the pages its chunks come from.
+  async get(userId: string, id: string): Promise<DocumentDetailDto> {
     const [row] = await this.db.select().from(documents).where(this.owned(userId, id)).limit(1);
     if (!row) throw new DocumentNotFound();
-    return toDocumentDto(row);
+    // GROUP BY topic: one row per topic, with min/max/count over its chunks (SQL "aggregates").
+    const topicRows: TopicDto[] = await this.db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        summary: topics.summary,
+        pageStart: sql<number>`min(${chunks.pageStart})::int`,
+        pageEnd: sql<number>`max(${chunks.pageEnd})::int`,
+        chunkCount: sql<number>`count(${chunks.id})::int`,
+      })
+      .from(topics)
+      .innerJoin(chunks, eq(chunks.topicId, topics.id))
+      .where(eq(topics.documentId, row.id))
+      .groupBy(topics.id)
+      .orderBy(asc(topics.position));
+    return { ...toDocumentDto(row, topicRows.length), topics: topicRows };
   }
 
   // The file is already on disk when this runs: the upload interceptor stored it.
@@ -64,11 +81,11 @@ export class DocumentsService {
   async rename(userId: string, id: string, title: string): Promise<DocumentDto> {
     const [row] = await this.db.update(documents).set({ title }).where(this.owned(userId, id)).returning();
     if (!row) throw new DocumentNotFound();
-    return toDocumentDto(row);
+    return toDocumentDto(row, await this.topicCount(row.id));
   }
 
   // FR-7: deleting removes all derived data. The database does that with ON DELETE CASCADE
-  // (chunks and topics in later steps); the file we delete ourselves.
+  // (chunks and topics); the file we delete ourselves.
   async remove(userId: string, id: string): Promise<void> {
     const [row] = await this.db
       .delete(documents)
@@ -105,7 +122,7 @@ export class DocumentsService {
       await this.deleteFile(values.filePath);
       throw new ServiceUnavailableException('Uploads are not available right now. Try again in a minute.');
     }
-    return toDocumentDto(row);
+    return toDocumentDto(row, 0); // topics come later, from the worker
   }
 
   private async deleteFile(key: string): Promise<void> {
@@ -114,6 +131,13 @@ export class DocumentsService {
     } catch (err) {
       this.logger.warn(`Could not delete stored file ${key}: ${String(err)}`);
     }
+  }
+
+  // How many topics a document has. With no id it is a subquery per row of a documents query.
+  // $count writes table-qualified names ("documents"."id"); a hand-written sql`` subquery here
+  // got bare "id", which inside the subquery meant topics.id, and every count was 0.
+  private topicCount(documentId: string | typeof documents.id = documents.id) {
+    return this.db.$count(topics, eq(topics.documentId, documentId));
   }
 
   // WHERE id = :id AND user_id = :userId
@@ -129,7 +153,7 @@ class DocumentNotFound extends NotFoundException {
 }
 
 // The only shape of a document that leaves the server: no owner id, no storage key.
-export function toDocumentDto(row: Document): DocumentDto {
+export function toDocumentDto(row: Document, topicCount: number): DocumentDto {
   return {
     id: row.id,
     title: row.title,
@@ -138,6 +162,7 @@ export function toDocumentDto(row: Document): DocumentDto {
     pageCount: row.pageCount,
     error: row.error,
     emptyPages: row.emptyPages,
+    topicCount,
     createdAt: row.createdAt.toISOString(),
   };
 }

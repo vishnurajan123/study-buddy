@@ -14,6 +14,7 @@ export {
   DOCUMENT_MAX_BYTES,
   PASTE_MAX_CHARS,
   UPLOAD_EXTENSIONS,
+  documentDetailSchema,
   documentIdSchema,
   documentListSchema,
   documentSchema,
@@ -22,6 +23,7 @@ export {
   pasteNotesSchema,
   renameDocumentSchema,
   uploadFieldsSchema,
+  type DocumentDetailDto,
   type DocumentDto,
   type DocumentSource,
   type DocumentStatus,
@@ -30,3 +32,11 @@ export {
   type UploadFields,
 } from './documents.ts';
 export { healthResponseSchema, type HealthResponse } from './health.ts';
+export {
+  TOPICS_MAX,
+  TOPICS_MIN,
+  topicGroupingSchema,
+  topicSchema,
+  type TopicDto,
+  type TopicGrouping,
+} from './topics.ts';
