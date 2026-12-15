@@ -11,7 +11,7 @@ import type { App } from 'supertest/types.js';
 import { authResponseSchema, documentDetailSchema, documentListSchema, documentSchema, type DocumentDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
 import { FAIL_TOPICS_MARKER, createTestApp, setTopicsDown } from './create-app.ts';
-import { chunks, documents, users } from '../src/db/schema.ts';
+import { answers, cards, chunks, documents, questions, quizzes, users } from '../src/db/schema.ts';
 import { IngestionRecovery } from '../src/ingestion/ingestion.recovery.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
@@ -197,10 +197,38 @@ describe('Ingestion (e2e)', () => {
     expect((await chunksOf(doc.id)).length).toBe(1);
   });
 
-  it('deleting a document deletes its chunks (FR-7)', async () => {
+  it('deleting a document deletes its chunks, cards, questions and answers (FR-7)', async () => {
     const doc = await waitUntilProcessed((await upload(makePdf([['Some notes about entropy and heat.']]), 'x.pdf')).id);
-    expect((await chunksOf(doc.id)).length).toBe(1);
+    const [chunk] = await chunksOf(doc.id);
+    const topicId = doc.topics[0]!.id;
+    // Written straight to the database: the cards and quiz APIs come in later steps.
+    const [card] = await db.insert(cards).values({ topicId, chunkId: chunk!.id, front: 'Q', back: 'A', sourcePage: 1, createdBy: 'ai' }).returning();
+    const [quiz] = await db.insert(quizzes).values({ userId }).returning();
+    const [question] = await db
+      .insert(questions)
+      .values({ quizId: quiz!.id, topicId, chunkId: chunk!.id, position: 0, type: 'true_false', prompt: 'Heat flows from hot to cold.', options: ['True', 'False'], correctIndex: 0, explanation: 'p. 1', sourcePage: 1, difficulty: 'easy' })
+      .returning();
+    await db.insert(answers).values({ questionId: question!.id, userId, chosenIndex: 0, isCorrect: true });
+
     await request(app.getHttpServer()).delete(`/api/documents/${doc.id}`).set('Authorization', `Bearer ${token}`).expect(204);
     expect(await chunksOf(doc.id)).toEqual([]);
+    expect(await db.select().from(cards).where(eq(cards.id, card!.id))).toEqual([]);
+    expect(await db.select().from(questions).where(eq(questions.id, question!.id))).toEqual([]);
+    expect(await db.select().from(answers).where(eq(answers.questionId, question!.id))).toEqual([]);
+    // The quiz itself stays (it may hold questions about other documents); deleting the user removes it.
+    expect(await db.select().from(quizzes).where(eq(quizzes.id, quiz!.id))).toHaveLength(1);
+  });
+
+  it('a question can be answered once: the database refuses a second answer', async () => {
+    const doc = await waitUntilProcessed((await upload(makePdf([['Notes about osmosis and water.']]), 'y.pdf')).id);
+    const [quiz] = await db.insert(quizzes).values({ userId }).returning();
+    const [question] = await db
+      .insert(questions)
+      .values({ quizId: quiz!.id, topicId: doc.topics[0]!.id, position: 0, type: 'true_false', prompt: 'Water moves.', options: ['True', 'False'], correctIndex: 0, explanation: '-', sourcePage: 1, difficulty: 'easy' })
+      .returning();
+    await db.insert(answers).values({ questionId: question!.id, userId, chosenIndex: 0, isCorrect: true });
+    await expect(db.insert(answers).values({ questionId: question!.id, userId, chosenIndex: 1, isCorrect: false })).rejects.toMatchObject({
+      cause: { code: '23505' }, // unique_violation, which the error filter turns into 409
+    });
   });
 });

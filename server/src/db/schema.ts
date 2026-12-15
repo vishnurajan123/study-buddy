@@ -1,6 +1,6 @@
 // Drizzle table definitions. drizzle-kit reads this file to generate SQL migrations (bun run db:generate).
 import { sql } from 'drizzle-orm';
-import { customType, index, integer, pgEnum, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import { boolean, customType, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
 
 // Postgres's full-text search type: a text reduced to its normalized words ("lexemes") with their
 // positions, e.g. 'The cells respire' -> 'cell':2 'respir':3 ("the" is dropped as a stop word).
@@ -51,6 +51,10 @@ export const documents = pgTable(
   (t) => [index('documents_user_id_idx').on(t.userId)],
 );
 
+// Where a topic's flashcards are (FR-15). Cards are made on demand, per topic: 'none' until the
+// student asks, 'generating' while the queued job runs, then 'ready' or 'failed'.
+export const cardsStatus = pgEnum('cards_status', ['none', 'generating', 'ready', 'failed']);
+
 // FR-8: a named group of a document's chunks, made by the language model during processing.
 // Flashcards, quizzes and mastery (Phases 5 and 6) work per topic.
 export const topics = pgTable(
@@ -63,6 +67,7 @@ export const topics = pgTable(
     position: integer('position').notNull(), // order of appearance in the document
     name: text('name').notNull(),
     summary: text('summary').notNull(),
+    cardsStatus: cardsStatus('cards_status').notNull().default('none'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('topics_document_id_idx').on(t.documentId, t.position)],
@@ -108,8 +113,117 @@ export const chunks = pgTable(
   ],
 );
 
+// Who wrote a card: the language model, or the student (FR-16: "add cards").
+export const cardAuthor = pgEnum('card_author', ['ai', 'user']);
+
+// A flashcard (FR-15, FR-16). It belongs to a topic, so deleting the document deletes it too
+// (documents -> topics -> cards, all ON DELETE CASCADE: FR-7). Who owns it is found by joining
+// up to documents.user_id; no user_id copy here that could disagree.
+export const cards = pgTable(
+  'cards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    topicId: uuid('topic_id')
+      .notNull()
+      .references(() => topics.id, { onDelete: 'cascade' }),
+    // The excerpt the card was made from: its [p.N] tag opens this text. Null for a card the
+    // student wrote. set null rather than cascade: losing the link must not delete the card.
+    chunkId: uuid('chunk_id').references(() => chunks.id, { onDelete: 'set null' }),
+    front: text('front').notNull(), // the question side
+    back: text('back').notNull(), // the answer side
+    sourcePage: integer('source_page'), // null for a student's card without a page
+    createdBy: cardAuthor('created_by').notNull(),
+    // FR-16: "report a wrong card". Kept, not deleted: Phase 6 leaves reported cards out of review,
+    // and the reports show how often the model gets cards wrong.
+    reported: boolean('reported').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [index('cards_topic_id_idx').on(t.topicId), index('cards_chunk_id_idx').on(t.chunkId)],
+);
+
+// One quiz attempt (FR-17). Its topics and score are not stored here: the topics are those of its
+// questions and the score is counted from its answers. A stored copy could only fall out of date.
+export const quizzes = pgTable(
+  'quizzes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('quizzes_user_id_idx').on(t.userId, t.createdAt)],
+);
+
+export const questionType = pgEnum('question_type', ['mcq', 'true_false']);
+export const questionDifficulty = pgEnum('question_difficulty', ['easy', 'medium', 'hard']);
+
+// A generated quiz question (FR-17, FR-18). topic_id cascades: deleting a document removes its
+// questions (FR-7), even from a quiz that also has questions about another document.
+export const questions = pgTable(
+  'questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quizId: uuid('quiz_id')
+      .notNull()
+      .references(() => quizzes.id, { onDelete: 'cascade' }),
+    topicId: uuid('topic_id')
+      .notNull()
+      .references(() => topics.id, { onDelete: 'cascade' }),
+    chunkId: uuid('chunk_id').references(() => chunks.id, { onDelete: 'set null' }),
+    position: integer('position').notNull(), // 0, 1, 2 ... order in the quiz
+    type: questionType('type').notNull(),
+    prompt: text('prompt').notNull(),
+    // jsonb: a JSON value stored in binary form. The options are a short list that is always read
+    // and written whole, so a separate options table would add joins and gain nothing.
+    // $type tells TypeScript what is inside; Postgres itself only knows "some JSON".
+    options: jsonb('options').$type<string[]>().notNull(),
+    correctIndex: integer('correct_index').notNull(), // which option is right (0-based)
+    explanation: text('explanation').notNull(),
+    sourcePage: integer('source_page').notNull(),
+    difficulty: questionDifficulty('difficulty').notNull(),
+  },
+  (t) => [
+    index('questions_quiz_id_idx').on(t.quizId, t.position),
+    index('questions_topic_id_idx').on(t.topicId),
+    // Deleting a chunk sets chunk_id to null here: without an index Postgres would read every
+    // question to find the ones pointing at it.
+    index('questions_chunk_id_idx').on(t.chunkId),
+  ],
+);
+
+// The student's answer to one question (FR-18). Unique per question: a quiz is taken once, and the
+// database itself refuses a second answer (23505, which the error filter turns into 409).
+// user_id is a copy of the quiz's owner, kept because Phase 6 asks "all answers of this user,
+// newest first" for mastery, and that should not need two joins.
+export const answers = pgTable(
+  'answers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    questionId: uuid('question_id')
+      .notNull()
+      .unique()
+      .references(() => questions.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    chosenIndex: integer('chosen_index').notNull(),
+    isCorrect: boolean('is_correct').notNull(),
+    answeredAt: timestamp('answered_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('answers_user_id_idx').on(t.userId, t.answeredAt)],
+);
+
 // Row types inferred from the tables, e.g. User = { id, email, passwordHash, createdAt }.
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Chunk = typeof chunks.$inferSelect;
 export type Topic = typeof topics.$inferSelect;
+export type Card = typeof cards.$inferSelect;
+export type Quiz = typeof quizzes.$inferSelect;
+export type Question = typeof questions.$inferSelect;
+export type Answer = typeof answers.$inferSelect;

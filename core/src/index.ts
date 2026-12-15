@@ -11,6 +11,25 @@ export {
   type RegisterInput,
 } from './auth.ts';
 export {
+  CARD_BACK_MAX_CHARS,
+  CARD_FRONT_MAX_CHARS,
+  cardAuthorSchema,
+  cardGenerationSchema,
+  cardIdSchema,
+  cardListSchema,
+  cardSchema,
+  cardsQuerySchema,
+  cardsStatusSchema,
+  createCardSchema,
+  updateCardSchema,
+  type CardAuthor,
+  type CardDto,
+  type CardGeneration,
+  type CardsStatus,
+  type CreateCardInput,
+  type UpdateCardInput,
+} from './cards.ts';
+export {
   CHAT_QUESTION_MAX_CHARS,
   NOT_IN_NOTES_ANSWER,
   chatRequestSchema,
@@ -49,6 +68,27 @@ export {
   type UploadFields,
 } from './documents.ts';
 export { healthResponseSchema, type HealthResponse } from './health.ts';
+export {
+  QUIZ_QUESTION_COUNT,
+  QUIZ_TOPICS_MAX,
+  answerResultSchema,
+  createQuizSchema,
+  difficultySchema,
+  questionTypeSchema,
+  quizGenerationSchema,
+  quizIdSchema,
+  quizQuestionSchema,
+  quizSchema,
+  submitAnswerSchema,
+  type AnswerResult,
+  type CreateQuizInput,
+  type Difficulty,
+  type QuestionType,
+  type QuizDto,
+  type QuizGeneration,
+  type QuizQuestionDto,
+  type SubmitAnswerInput,
+} from './quizzes.ts';
 export {
   TOPICS_MAX,
   TOPICS_MIN,

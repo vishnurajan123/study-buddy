@@ -5,7 +5,7 @@ Phase 5 turns each topic of your notes into flashcards and quizzes. Every card a
 It is built in six steps, each a separate commit (plan approved 2026-12-15):
 
 1. **Reliable topics**: the topics prompt fits the free tiers; "Find topics" for documents that got none. *Done.*
-2. **Schema**: tables `cards`, `quizzes`, `questions`, `answers`; shared Zod schemas in `core`.
+2. **Schema**: tables `cards`, `quizzes`, `questions`, `answers`; shared Zod schemas in `core`. *Done.*
 3. **Card generation and the cards API** (FR-15, FR-16).
 4. **Cards UI**: card list per topic (add, edit, delete, report) and a study mode that flips cards.
 5. **Quizzes** (FR-17, FR-18): generate, answer one question at a time, instant grading with an explanation and the source page.
@@ -73,3 +73,61 @@ Rerunning replaces the chunks, and new chunks have new ids. That is fine only wh
 - Unit (`grouping.spec.ts`): the prompt stays within the budget for 82, 107, 300 and 2,000 chunks; the sample is evenly spaced, starts at the first chunk, reaches the end, never repeats; excerpt numbers map back through the sample.
 - e2e (`ingestion.e2e-spec.ts`): `setTopicsDown(true)` in `test/create-app.ts` makes the fake model fail every topics call. A PDF processed then is ready with 0 topics; `POST /documents/:id/topics` answers 202 `processing`; after polling it has a topic with every chunk in it; a second request is 409; an unknown id is 404.
 - Browser (headless Edge, real models): a document whose topics were removed shows "Find topics"; a click shows "Reading the text and finding topics…"; 9 topics appeared after 49 s without a reload; the database has every chunk in a topic. 6/6.
+
+
+## Step 2: schema
+
+### 2.1 What you get
+
+Migration `0007_cards_quizzes.sql` (generated from `server/src/db/schema.ts`) adds four tables and one column. Nothing uses them yet; steps 3 and 5 do.
+
+| Table | Holds | Belongs to |
+| --- | --- | --- |
+| `cards` | front, back, source page, the excerpt (`chunk_id`) it came from, `created_by` (`ai` or `user`), `reported` | a topic |
+| `quizzes` | one quiz attempt | a user |
+| `questions` | type (`mcq`, `true_false`), prompt, options (jsonb), correct option, explanation, source page, difficulty, excerpt | a quiz and a topic |
+| `answers` | the chosen option, right or wrong, when | a question (once) and a user |
+
+`topics.cards_status` (`none`, `generating`, `ready`, `failed`) says where a topic's cards are, because they are made on demand by a queued job (step 3).
+
+And in `core`, the shapes both sides share: `cards.ts` and `quizzes.ts` (see 2.4).
+
+### 2.2 Deletes follow the foreign keys
+
+FR-7 says deleting a document deletes everything made from it. No code does that: the foreign keys do, with `ON DELETE CASCADE`. Deleting one document row starts a chain:
+
+```
+documents ─┬─> chunks
+           └─> topics ─┬─> cards
+                       └─> questions ──> answers
+```
+
+Two links are deliberately not cascades:
+
+- `cards.chunk_id` and `questions.chunk_id` are `ON DELETE SET NULL`. The excerpt is where the [p.N] tag points. If it ever disappeared on its own, losing the link is better than losing the card.
+- `quizzes` hang off the user, not a document. A quiz can mix topics from two documents; deleting one document removes only its questions. (An empty quiz stays in your history; deleting your account removes it.)
+
+Every foreign key column has an index (SRS section 6). Without one, a cascade or `SET NULL` makes Postgres read the whole child table to find the rows that point at the deleted one. Drizzle does not add these for you: the first generated migration had no index on `questions.chunk_id`, so I removed that not-yet-applied migration and generated it again. Never do that with a migration that has been applied anywhere: write a new one instead.
+
+### 2.3 Where this differs from the SRS, and why
+
+- **No `quizzes.topic_ids` array, no `quizzes.score`.** Each question has a `topic_id` foreign key instead. An array of ids cannot have a foreign key, so it cannot cascade: deleting a document would leave ids pointing at nothing. And the score can be counted from `answers` at any time; a stored copy can only fall out of date. The rule: store facts, derive the rest.
+- **`answers.question_id` is unique.** A quiz is taken once, so the database itself refuses a second answer (Postgres error `23505`, which `AllExceptionsFilter` already turns into 409). A check in code alone could lose a race between two clicks.
+- **`answers.user_id`** duplicates the quiz's owner. It is kept because Phase 6 asks "this user's answers, newest first" for mastery (index `answers_user_id_idx` on `user_id, answered_at`).
+- **`options` is `jsonb`**, a JSON value inside the row, not an options table. Four short strings always read and written together gain nothing from a table of their own. `$type<string[]>()` tells TypeScript what is inside; Postgres only knows "some JSON", so the server must check it before saving.
+- **Ownership** of a card is found by joining up through topic and document to `documents.user_id`. No `user_id` copy on cards that could disagree.
+
+### 2.4 Shared schemas in `core`
+
+Each area has three kinds of schema, and they have different jobs:
+
+1. **What the model must answer**: `cardGenerationSchema`, `quizGenerationSchema`. Sent to the model as JSON Schema (its "answer form"), then checked. They are **loose on purpose**, like `topicGroupingSchema`: a question with 5 options or an answer index of 9 is still valid JSON for the schema. One bad item must not fail the whole call; the server drops it in a cleaning step (step 3). Only a different *shape* fails the call, and that gets one retry, then is skipped and logged (SRS 8.3, NFR-7). Every item names its excerpt number *and* page, so the server can check the page really is in that excerpt.
+2. **What the student sends**: `createCardSchema`, `updateCardSchema`, `createQuizSchema`, `submitAnswerSchema`. Strict: trimmed text, length limits, 1 to 5 different topics. The client's forms use the same schemas, so the messages match.
+3. **What the API returns**: `cardSchema`, `quizSchema`, `quizQuestionSchema`, `answerResultSchema`. The client parses every response with them.
+
+A quiz question reaches the browser **without** its answer: `quizQuestionSchema` has no `correctIndex` or `explanation`, only `answer`, which is null until you answer. If the answer were in the response, anyone could read it in the browser's network tab before choosing.
+
+### 2.5 Tests
+
+- Unit (`server/src/core-schemas.spec.ts`): the JSON Schema of the topics, cards and quiz answers is closed on every object and requires every key (Groq's strict mode refuses anything else; topics hit this in Phase 3). A wrong-but-well-shaped quiz answer passes the schema, a wrong shape does not. Card text is trimmed and length-checked; an empty edit is refused; a quiz takes 1 to 5 different topics.
+- e2e (`ingestion.e2e-spec.ts`): deleting a document removes its chunks, cards, questions and answers, and keeps the quiz. A second answer to one question is refused by the database with `23505`.
