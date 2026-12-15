@@ -10,8 +10,8 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { authResponseSchema, documentDetailSchema, documentListSchema, documentSchema, type DocumentDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
-import { FAIL_TOPICS_MARKER, createTestApp, setTopicsDown } from './create-app.ts';
-import { answers, cards, chunks, documents, questions, quizzes, users } from '../src/db/schema.ts';
+import { FAIL_TOPICS_MARKER, createTestApp } from './create-app.ts';
+import { answers, cards, chunks, documents, questions, quizzes, topics, users } from '../src/db/schema.ts';
 import { IngestionRecovery } from '../src/ingestion/ingestion.recovery.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
@@ -97,7 +97,7 @@ describe('Ingestion (e2e)', () => {
     // Step 4: one chunk, so one topic, covering the pages of that chunk.
     expect(doc.topicCount).toBe(1);
     expect(doc.topics).toEqual([
-      { id: expect.any(String), name: 'Topic one', summary: 'Everything.', pageStart: 1, pageEnd: 4, chunkCount: 1 },
+      { id: expect.any(String), name: 'Topic one', summary: 'Everything.', pageStart: 1, pageEnd: 4, chunkCount: 1, cardsStatus: 'none', cardCount: 0 },
     ]);
     expect(rows[0]!.topicId).toBe(doc.topics[0]!.id);
   });
@@ -128,16 +128,15 @@ describe('Ingestion (e2e)', () => {
     expect(rows[0]!.topicId).toBeNull(); // searchable, just not in a topic
   });
 
-  it('"Find topics" processes a document without topics again, once the model is back', async () => {
+  it('"Find topics" processes a document without topics again', async () => {
     const auth = { Authorization: `Bearer ${token}` };
     const sentence = 'Osmosis moves water across a membrane towards the side with more dissolved salt. ';
-    setTopicsDown(true);
-    let doc: DocumentDetailDto;
-    try {
-      doc = await waitUntilProcessed((await upload(makePdf([Array.from({ length: 25 }, () => sentence)]), 'osmosis.pdf')).id);
-    } finally {
-      setTopicsDown(false);
-    }
+    const processed = await waitUntilProcessed((await upload(makePdf([Array.from({ length: 25 }, () => sentence)]), 'osmosis.pdf')).id);
+    // As if every model had failed: no topics (chunks.topic_id goes NULL by its foreign key).
+    // Not done by failing the fake model: any test file's worker may run the job, so a switch in
+    // this process would not reach it.
+    await db.delete(topics).where(eq(topics.documentId, processed.id));
+    const doc = documentDetailSchema.parse((await request(app.getHttpServer()).get(`/api/documents/${processed.id}`).set(auth)).body);
     expect(doc).toMatchObject({ status: 'ready', topicCount: 0 });
 
     const res = await request(app.getHttpServer()).post(`/api/documents/${doc.id}/topics`).set(auth).expect(202);

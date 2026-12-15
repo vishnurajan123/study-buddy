@@ -92,8 +92,11 @@ export {
 export {
   TOPICS_MAX,
   TOPICS_MIN,
+  topicDetailSchema,
   topicGroupingSchema,
+  topicIdSchema,
   topicSchema,
+  type TopicDetailDto,
   type TopicDto,
   type TopicGrouping,
 } from './topics.ts';

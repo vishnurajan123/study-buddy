@@ -11,6 +11,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 //   openrouter = an OpenRouter free model      OPENROUTER_API_KEY, OPENROUTER_MODEL
 //
 //   chat       = the same providers, Groq first (Phase 4: someone is waiting for the answer)
+//   generate   = the same providers, Groq first (Phase 5: flashcards and quizzes)
 //
 // A call that names no model uses `default`. When it fails after its retries (quota used up,
 // provider down), @nestjs/ai tries the models in `fallback`, in order, by itself.
@@ -62,7 +63,11 @@ export function buildModels(config: ConfigService): Record<string, AiModelDefini
   models.default = withFallback(models, [first, ...rest]);
   // `chat`: Groq first. A chat answer streams to someone waiting for it (first word within 3 s,
   // NFR-4); Groq answered in 1 to 5 s on 2026-12-11, free-tier Gemini in 5 to 70 s.
-  models.chat = withFallback(models, ['groq', 'gemini', 'openrouter'].filter((name) => models[name]));
+  const groqFirst = ['groq', 'gemini', 'openrouter'].filter((name) => models[name]);
+  models.chat = withFallback(models, groqFirst);
+  // `generate`: cards and quizzes, Groq first too. Gemini's free tier allows 20 requests a day;
+  // one document's cards alone could use them up. Its own name so the order can change on its own.
+  models.generate = withFallback(models, groqFirst);
   return models;
 }
 

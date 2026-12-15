@@ -6,7 +6,7 @@ It is built in six steps, each a separate commit (plan approved 2026-12-15):
 
 1. **Reliable topics**: the topics prompt fits the free tiers; "Find topics" for documents that got none. *Done.*
 2. **Schema**: tables `cards`, `quizzes`, `questions`, `answers`; shared Zod schemas in `core`. *Done.*
-3. **Card generation and the cards API** (FR-15, FR-16).
+3. **Card generation and the cards API** (FR-15, FR-16). *Done.*
 4. **Cards UI**: card list per topic (add, edit, delete, report) and a study mode that flips cards.
 5. **Quizzes** (FR-17, FR-18): generate, answer one question at a time, instant grading with an explanation and the source page.
 6. **Checkpoint**: 45 of 50 sampled questions answerable from their cited page (NFR-1); malformed AI output never reaches the UI.
@@ -71,7 +71,7 @@ Rerunning replaces the chunks, and new chunks have new ids. That is fine only wh
 ### 1.4 Tests
 
 - Unit (`grouping.spec.ts`): the prompt stays within the budget for 82, 107, 300 and 2,000 chunks; the sample is evenly spaced, starts at the first chunk, reaches the end, never repeats; excerpt numbers map back through the sample.
-- e2e (`ingestion.e2e-spec.ts`): `setTopicsDown(true)` in `test/create-app.ts` makes the fake model fail every topics call. A PDF processed then is ready with 0 topics; `POST /documents/:id/topics` answers 202 `processing`; after polling it has a topic with every chunk in it; a second request is 409; an unknown id is 404.
+- e2e (`ingestion.e2e-spec.ts`): a processed PDF whose topics are deleted in the database (as if every model had failed) is ready with 0 topics; `POST /documents/:id/topics` answers 202 `processing`; after polling it has a topic with every chunk in it; a second request is 409; an unknown id is 404.
 - Browser (headless Edge, real models): a document whose topics were removed shows "Find topics"; a click shows "Reading the text and finding topics…"; 9 topics appeared after 49 s without a reload; the database has every chunk in a topic. 6/6.
 
 
@@ -131,3 +131,116 @@ A quiz question reaches the browser **without** its answer: `quizQuestionSchema`
 
 - Unit (`server/src/core-schemas.spec.ts`): the JSON Schema of the topics, cards and quiz answers is closed on every object and requires every key (Groq's strict mode refuses anything else; topics hit this in Phase 3). A wrong-but-well-shaped quiz answer passes the schema, a wrong shape does not. Card text is trimmed and length-checked; an empty edit is refused; a quiz takes 1 to 5 different topics.
 - e2e (`ingestion.e2e-spec.ts`): deleting a document removes its chunks, cards, questions and answers, and keeps the quiz. A second answer to one question is refused by the database with `23505`.
+
+
+## Step 3: card generation and the cards API
+
+### 3.1 What you get
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| GET | `/api/topics/:id` | One topic: pages, excerpt count, `cardsStatus`, `cardCount`, its document |
+| POST | `/api/topics/:id/cards/generate` | Queues the topic's card job; **202** `{ cardsStatus: 'generating' }` |
+| GET | `/api/cards?topicId=` | The topic's cards, oldest first |
+| POST | `/api/cards` | Add your own card (201) |
+| PATCH | `/api/cards/:id` | Edit either side; clears a report |
+| DELETE | `/api/cards/:id` | Delete (204) |
+| POST | `/api/cards/:id/report` | Mark a card wrong (FR-16) |
+
+`GET /api/documents/:id` now gives every topic its `cardsStatus` and `cardCount` too. No UI yet: step 4 is the first user.
+
+### 3.2 The flow
+
+```
+POST /topics/:id/cards/generate
+  lock the topic row, check: yours? not generating? no AI cards yet?   409 / 404 otherwise
+  cards_status = 'generating', add a job to the "cards" queue          202
+                       │
+CardGenerationProcessor (the worker, concurrency 1)
+  CardGenerationService.generate(topicId)
+    the topic's excerpts -> pickExcerpts (budget 12,000 chars)
+    one call, model 'generate' (Groq -> Gemini -> OpenRouter)
+      wrong shape? ask once more (AiOutputError)
+    cleanCards: drop each bad card, log how many and why
+    no card left? fail
+    transaction: lock topic, insert cards, cards_status = 'ready'
+  any error -> cards_status = 'failed'  (the student can ask again)
+```
+
+It is the same pattern as document processing (Phase 3): the request only checks and queues, the worker does the slow part, the status column tells the page what is going on, and `CardsRecovery` re-queues topics left `generating` when the app starts. The queue helper `addAgain()` (`src/queue/add-again.ts`) is now shared by both queues.
+
+Two settings differ from the ingestion queue, on purpose:
+
+- **One attempt, no retries.** A model call already retries and falls back across three providers. Running the whole job again would spend more free quota on the same "quota used up" error.
+- **Concurrency 1.** Groq's free tier allows 8,000 tokens a minute; one topic's call uses up to about 5,000. Two at once would push the second to a slower fallback.
+
+### 3.3 What the model reads
+
+Unlike topics, cards need the **full text** of the excerpts: the server can only check a card against what the model saw. A topic's excerpts are sent whole, numbered, with their pages:
+
+```
+Topic: "Glycolysis Pathway and Regulation": ...
+Document: "Cellular respiration"
+
+[Excerpt 1] (pages 2-3)
+membranes as well as the cost of moving pyruvate ...
+```
+
+The budget is 12,000 characters (about 4,000 tokens, leaving room for the answer within Groq's limit). A bigger topic gets an evenly spaced sample of whole excerpts (`pickExcerpts`), so cards cover the whole topic, not just its start. It asks for about 2 cards per excerpt, 3 to 12 (`cardCount`).
+
+The instructions (`cardInstructions`) say what a good card is: one idea per card; a front that makes sense without the notes (no "according to the excerpt"); a back of 1 to 3 sentences from the excerpt only; no cards about reference lists, URLs or captions; no two cards asking the same thing; and the excerpt number and page for each.
+
+### 3.4 Checking every card (NFR-7)
+
+The schema check only proves the answer has the right *shape*. `cleanCards` then checks every card on its own and drops the bad ones:
+
+| Rule | Why |
+| --- | --- |
+| The excerpt number exists | the model can invent "Excerpt 7" when there were 3 |
+| The page is inside that excerpt's pages | a citation must point at text the model actually read |
+| Both sides non-empty, front at most 300 characters, back at most 1,000 | the same limits as a card the student writes |
+| No repeated front (ignoring case and punctuation) | models repeat themselves |
+| At most the number asked for | |
+
+It also removes page tags like `[p.4]` or `【p.4】` that models copy from chat style: the card shows its page itself. The worker log says how many cards were dropped and why, for example `dropped {"page not in excerpt":1,"duplicate":1}`.
+
+What this cannot check: whether a card is *true to its excerpt*. That is what the checkpoint (step 6) measures by reading cards beside their pages.
+
+### 3.5 Measured with the real model
+
+A dry run on two Cellular respiration topics (nothing saved):
+
+| Topic | Excerpts | Cards kept / answered | Time | Groq tokens in / out |
+| --- | --- | --- | --- | --- |
+| ATP Yield and Stoichiometry | 3 | 6 / 6 | 1.3 s | 1,943 / 602 |
+| Pyruvate Dehydrogenase Complex | 1 | 3 / 3 | 0.8 s | 889 / 254 |
+
+Reading each card beside its excerpt: all 9 are supported. One is badly worded ("How many copies of each enzyme does the PDC contain?" answered "multiple copies of three enzymes").
+
+A limit to remember: an excerpt can span two pages (here pages 2-3), and the excerpt text has no page breaks in it, so the server can only check that the page is *within* the excerpt. Which of the two pages holds the answer is the model's guess. The checkpoint will show whether that costs accuracy (NFR-1 asks that the cited page answers the question).
+
+### 3.6 Ownership without a user_id
+
+A card has no `user_id` (step 2). Reads join up the chain `cards -> topics -> documents` and filter on `documents.user_id`. An UPDATE or DELETE cannot join in Drizzle, so it uses a subquery instead:
+
+```sql
+UPDATE cards SET ... WHERE id = $1
+  AND topic_id IN (SELECT topics.id FROM topics JOIN documents ON ... WHERE documents.user_id = $2)
+```
+
+No row changed means "not yours or does not exist": 404 either way (NFR-9).
+
+`requestGeneration` locks with `FOR UPDATE OF topics`: in a query that joins two tables, `OF` locks only the topic row, not the document.
+
+### 3.7 Tests
+
+- Unit (`src/cards/generation.spec.ts`): excerpt sampling stays within the budget and reaches the end of a topic; card count; prompt format; every drop rule; page tags removed.
+- e2e (`test/cards.e2e-spec.ts`) with the fake `generate` model (`test/create-app.ts`), which answers one good card per excerpt plus a card citing page 999 and a repeat:
+  - the job runs in the background; only the good cards are saved, each with an excerpt and a page inside it; the documents page shows the count; asking again is 409;
+  - asking while a job runs is 409;
+  - every provider failing marks the topic `failed`, and asking again is allowed;
+  - a wrong shape is asked for once more (`MALFORMED-ONCE`: ready) and never saved (`MALFORMED-ALWAYS`: failed, no cards);
+  - add (trimmed; empty side 400), report, edit (clears the report), delete; the student's own card does not block generating;
+  - another user gets 404 on every route, and nothing changes.
+
+The fake's failures are triggered by markers in the document's text, not by a switch in the test: the queue is shared through Redis, so **any** test file's app may run a job. A switch in one process does not reach another. Step 1's "Find topics" test used such a switch and became flaky as soon as this new test file added more workers; it now deletes the topics in the database instead.

@@ -4,10 +4,11 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, type StoredUpload } from '@nestjs/storage';
 import type { Queue } from 'bullmq';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { DocumentDetailDto, DocumentDto, DocumentSource, PasteNotesInput, TopicDto } from 'core';
 import type { Database } from '../db/db.module.ts';
-import { chunks, documents, topics, type Document } from '../db/schema.ts';
+import { documents, topics, type Document } from '../db/schema.ts';
+import { selectTopics } from '../topics/topic-queries.ts';
 import { INGESTION_QUEUE, queueAgain, type IngestionJob } from '../ingestion/ingestion.queue.ts';
 import { SOURCE_BY_TYPE, TEXT_TYPE, WRONG_TYPE_MESSAGE, baseType, titleFromFileName } from './upload.ts';
 
@@ -42,21 +43,10 @@ export class DocumentsService {
   async get(userId: string, id: string): Promise<DocumentDetailDto> {
     const [row] = await this.db.select().from(documents).where(this.owned(userId, id)).limit(1);
     if (!row) throw new DocumentNotFound();
-    // GROUP BY topic: one row per topic, with min/max/count over its chunks (SQL "aggregates").
-    const topicRows: TopicDto[] = await this.db
-      .select({
-        id: topics.id,
-        name: topics.name,
-        summary: topics.summary,
-        pageStart: sql<number>`min(${chunks.pageStart})::int`,
-        pageEnd: sql<number>`max(${chunks.pageEnd})::int`,
-        chunkCount: sql<number>`count(${chunks.id})::int`,
-      })
-      .from(topics)
-      .innerJoin(chunks, eq(chunks.topicId, topics.id))
-      .where(eq(topics.documentId, row.id))
-      .groupBy(topics.id)
-      .orderBy(asc(topics.position));
+    // The same topic query as the topic page, without the document fields it repeats.
+    const topicRows: TopicDto[] = (await selectTopics(this.db, userId, eq(topics.documentId, row.id))).map(
+      ({ documentId: _id, documentTitle: _title, ...topic }) => topic,
+    );
     return { ...toDocumentDto(row, topicRows.length), topics: topicRows };
   }
 

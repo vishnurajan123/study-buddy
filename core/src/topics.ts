@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cardsStatusSchema } from './cards.ts';
 
 // FR-8: each document is grouped into 5 to 15 named topics. Flashcards (FR-15), quizzes (FR-17)
 // and mastery (FR-20) all work per topic.
@@ -34,5 +35,16 @@ export const topicSchema = z.object({
   pageStart: z.number().int(),
   pageEnd: z.number().int(),
   chunkCount: z.number().int(), // how many excerpts (chunks) belong to it
+  cardsStatus: cardsStatusSchema, // where its flashcards are (Phase 5)
+  cardCount: z.number().int(),
 });
 export type TopicDto = z.infer<typeof topicSchema>;
+
+export const topicIdSchema = z.uuid('Invalid topic id');
+
+// GET /topics/:id: one topic with the document it comes from (the topic's cards page).
+export const topicDetailSchema = topicSchema.extend({
+  documentId: z.uuid(),
+  documentTitle: z.string(),
+});
+export type TopicDetailDto = z.infer<typeof topicDetailSchema>;
