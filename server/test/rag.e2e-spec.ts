@@ -61,8 +61,8 @@ describe('RAG search (e2e)', () => {
     steamId = await paste(
       users_[0]!.token,
       'History of engines',
-      'The steam engine turns the heat of burning coal into mechanical work. Water is boiled in a boiler, ' +
-        'and the expanding steam pushes a piston back and forth inside a cylinder.',
+      'The steam engine turns the heat of burning coal into mechanical work. Water is boiled in a boiler ' +
+        '(the XR-7 model), and the expanding steam pushes a piston back and forth inside a cylinder.',
     );
   }, 60_000);
 
@@ -81,10 +81,19 @@ describe('RAG search (e2e)', () => {
     const hits = await search.search(users_[0]!.id, 'Which part of the cell does photosynthesis take place in?');
     expect(hits.map((h) => h.documentId)).toEqual([photosynthesisId, steamId]);
     expect(hits[0]).toMatchObject({ documentTitle: 'Plant biology', pageStart: 1, pageEnd: 1 });
-    expect(hits[0]!.distance).toBeLessThan(hits[1]!.distance);
+    expect(hits[0]!.score).toBeGreaterThan(hits[1]!.score);
 
     const engine = await search.search(users_[0]!.id, 'How does a piston move?');
     expect(engine[0]!.documentId).toBe(steamId);
+  });
+
+  it('keyword search matches any word of the question, stemmed', async () => {
+    // "boilers" and "pistons" (plural) match "boiler" and "piston": both become the same lexeme.
+    // Only one of the words has to be in a chunk (OR), and the vector list is not involved.
+    const { keyword } = await search.candidates(users_[0]!.id, 'Which boilers use the XR-7?');
+    expect(keyword.map((c) => c.documentId)).toEqual([steamId]);
+    // A question of stop words only has no keywords: an empty list, not an SQL error.
+    expect((await search.candidates(users_[0]!.id, 'what is it about?')).keyword).toEqual([]);
   });
 
   it('searches one document when asked to', async () => {

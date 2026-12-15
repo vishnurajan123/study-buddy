@@ -10,7 +10,7 @@ const hit = (title: string, pageStart: number, pageEnd: number, text: string): S
   pageEnd,
   text,
   topicId: null,
-  distance: 0.2,
+  score: 0.9,
 });
 
 describe('chatPrompt', () => {

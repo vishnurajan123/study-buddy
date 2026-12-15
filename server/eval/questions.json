@@ -1,46 +1,400 @@
 {
   "answerable": [
-    { "id": "e1", "document": "Entropy", "question": "Who described this idea before Clausius gave it its modern name, and what did he call it?", "pages": [1], "quote": "referred to by Scottish scientist and engineer William Rankine in 1850", "answer": "William Rankine in 1850, who called it the thermodynamic function and heat-potential." },
-    { "id": "e2", "document": "Entropy", "question": "What did Count Rumford show about heat in 1789?", "pages": [2], "quote": "could be created by friction, as when cannon bores are machined.", "answer": "That heat could be created by friction, as when cannon bores are machined." },
-    { "id": "e3", "document": "Entropy", "question": "Can an engine get any work out of two heat reservoirs that are at the same temperature?", "pages": [4], "quote": "if and only if there is a temperature difference between", "answer": "No; by Carnot's theorem a heat engine produces work only if there is a temperature difference between its reservoirs." },
-    { "id": "e4", "document": "Entropy", "question": "What is the difference between an isolated system and a closed system?", "pages": [6], "quote": "energy may not flow to and from an isolated system, but energy flow to and from a closed system is", "answer": "Energy cannot flow into or out of an isolated system, but it can flow into or out of a closed system." },
-    { "id": "e5", "document": "Entropy", "question": "Does counting the arrangements of molecules give the same result as the heat-based way of measuring disorder?", "pages": [7], "quote": "entropy was equivalent to the thermodynamic entropy to within a constant factor", "answer": "Yes; Boltzmann showed the statistical definition equals the thermodynamic one up to a constant factor, the Boltzmann constant." },
-    { "id": "e6", "document": "Entropy", "question": "If a glass of ice water warms up in a room, does the total disorder of room plus glass go up or down?", "pages": [8, 9], "quote": "energy from warmer to cooler always results in a net increase", "answer": "It goes up: the ice water gains more entropy than the room loses, so there is a net increase." },
-    { "id": "e7", "document": "Entropy", "question": "What is the entropy of mixing?", "pages": [10], "quote": "A special case of entropy increase, the entropy of mixing, occurs when two or more different substances", "answer": "The entropy increase that happens when two or more different substances are mixed, even with no heat or work exchanged." },
-    { "id": "e8", "document": "Entropy", "question": "If an air conditioner makes a room more ordered, why doesn't that break the rule that disorder always grows?", "pages": [11], "quote": "discharges to the outside air, always makes a bigger contribution to the entropy of the environment than", "answer": "The heat dumped outside raises the environment's entropy more than the room's entropy falls, so the total still increases." },
-    { "id": "e9", "document": "Entropy", "question": "Using the Gibbs free energy equation, when is a reaction with positive ΔH and positive ΔS spontaneous?", "pages": [12], "quote": "positive (endothermic, entropy-increasing), the reaction becomes spontaneous at sufficiently high", "answer": "Only at sufficiently high temperatures, where the TΔS term dominates." },
-    { "id": "e10", "document": "Entropy", "question": "Why did von Neumann tell Claude Shannon to call his uncertainty function entropy?", "pages": [18], "quote": "knows what entropy really is, so in a debate you will always", "answer": "Because the name was already used in statistical mechanics, and because nobody really knows what entropy is, so he would win debates." },
-    { "id": "e11", "document": "Entropy", "question": "How do you actually measure how much disorder a substance has in a lab?", "pages": [19], "quote": "The process of measurement goes as follows. First, a sample of the substance is cooled as close to", "answer": "Cool the sample close to absolute zero, add small amounts of heat while recording temperature, then integrate to get the calorimetric entropy." },
-    { "id": "e12", "document": "Entropy", "question": "What did Bekenstein and Hawking show about the entropy of black holes?", "pages": [20], "quote": "black holes have the maximum possible entropy of any object of equal size", "answer": "That black holes have the maximum possible entropy of any object of equal size." },
-
-    { "id": "p1", "document": "Photosynthesis", "question": "Do all organisms that make food from light split water? What do some bacteria use instead?", "pages": [1], "quote": "bacteriochlorophyll to split hydrogen sulfide as a", "answer": "No; purple bacteria split hydrogen sulfide instead of water and release sulfur instead of oxygen." },
-    { "id": "p2", "document": "Photosynthesis", "question": "What stops a leaf from drying out in the sun?", "pages": [4], "quote": "water-resistant waxy cuticle that protects the leaf from excessive evaporation", "answer": "A water-resistant waxy cuticle on the leaf surface protects it from excessive evaporation." },
-    { "id": "p3", "document": "Photosynthesis", "question": "How is the cyclic light reaction different from the non-cyclic one?", "pages": [5], "quote": "The cyclic reaction is similar to that of the non-cyclic but differs in that it generates only ATP", "answer": "The cyclic reaction makes only ATP, no NADPH, and takes place only at photosystem I." },
-    { "id": "p4", "document": "Photosynthesis", "question": "In the Calvin cycle, how much of the glyceraldehyde 3-phosphate is used to regenerate ribulose 1,5-bisphosphate?", "pages": [6], "quote": "Most (five out of six molecules) of the glyceraldehyde 3-phosphate produced are used to regenerate", "answer": "Five out of six molecules are recycled to regenerate ribulose 1,5-bisphosphate." },
-    { "id": "p5", "document": "Photosynthesis", "question": "How do cacti take in carbon dioxide without losing too much water during the hot day?", "pages": [7], "quote": "fix the CO2 at night, when their stomata are open", "answer": "They use CAM: they open their stomata and fix CO2 at night, storing it as malic acid for use during the day." },
-    { "id": "p6", "document": "Photosynthesis", "question": "What is the typical photosynthetic efficiency of plants?", "pages": [8], "quote": "Plants usually convert light into chemical energy with a photosynthetic efficiency of", "answer": "Plants usually convert light into chemical energy with an efficiency of about 3 to 6 percent." },
-    { "id": "p7", "document": "Photosynthesis", "question": "What did Jan van Helmont conclude from weighing the soil and his growing potted plant?", "pages": [12], "quote": "mass changed very little, he hypothesized that the mass of the growing", "answer": "Since the soil mass barely changed, he concluded the plant's mass must come from the water he added." },
-    { "id": "p8", "document": "Photosynthesis", "question": "How did scientists prove that the oxygen plants give off comes from water and not from CO2?", "pages": [13], "quote": "and Martin Kamen used radioactive isotopes to determine that the oxygen liberated in photosynthesis came from the", "answer": "Samuel Ruben and Martin Kamen used radioactive isotopes to show the released oxygen comes from water." },
-    { "id": "p9", "document": "Photosynthesis", "question": "Who proposed the term photosynthesis, and when?", "pages": [14], "quote": "In 1893, the American botanist Charles Reid Barnes proposed two terms, photosyntax and photosynthesis, for the", "answer": "The American botanist Charles Reid Barnes in 1893." },
-    { "id": "p10", "document": "Photosynthesis", "question": "What happens when the carbon-fixing enzyme grabs oxygen instead of carbon dioxide?", "pages": [15], "quote": "instead of carbon dioxide. This process, called photorespiration, uses energy, but does not produce sugars.", "answer": "RuBisCO binds oxygen when CO2 is low; this is photorespiration, which uses energy but makes no sugar." },
-
-    { "id": "c1", "document": "Cellular respiration", "question": "Is fermentation the same thing as anaerobic respiration?", "pages": [1], "quote": "which transfer electrons to organic molecules are called fermentation, which is also an anaerobic process,", "answer": "No; fermentation transfers electrons to organic molecules and is anaerobic, but it is not respiration." },
-    { "id": "c2", "document": "Cellular respiration", "question": "Do plants release a lot of carbon dioxide themselves, even though they take it in?", "pages": [2], "quote": "respiration accounts for about half of the CO2 generated annually by terrestrial ecosystems.", "answer": "Yes; plant respiration produces about half of the CO2 generated each year by land ecosystems." },
-    { "id": "c3", "document": "Cellular respiration", "question": "What does the word glycolysis literally mean?", "pages": [3], "quote": "Glycolysis literally means \"sugar splitting\"", "answer": "Glycolysis literally means sugar splitting." },
-    { "id": "c4", "document": "Cellular respiration", "question": "What does the pyruvate dehydrogenase complex do?", "pages": [4], "quote": "Pyruvate is oxidized to acetyl-CoA and CO2 by the pyruvate", "answer": "It oxidizes pyruvate to acetyl-CoA and CO2, producing one NADH." },
-    { "id": "c5", "document": "Cellular respiration", "question": "In which part of the mitochondrion is most of the cell's energy currency made?", "pages": [5], "quote": "mitochondrial cristae. It comprises the electron transport", "answer": "In eukaryotes, oxidative phosphorylation takes place in the mitochondrial cristae." },
-    { "id": "c6", "document": "Cellular respiration", "question": "How do newborn babies and hibernating animals turn their fuel into heat instead of ATP?", "pages": [6], "quote": "thermogenin is expressed in some cell types and is a channel that can transport protons", "answer": "Thermogenin, an uncoupling protein in brown fat, lets protons leak back so the gradient makes heat instead of ATP." },
-    { "id": "c7", "document": "Cellular respiration", "question": "How does a cell slow down breaking down glucose when it already has plenty of energy?", "pages": [7], "quote": "This happens through feedback inhibition, which allows molecules to control the activity of enzymes", "answer": "By feedback inhibition: high ATP slows enzymes such as phosphofructokinase in glycolysis." },
-    { "id": "c8", "document": "Cellular respiration", "question": "What was discovered in Kidd Mine in Canada in 2019?", "pages": [8], "quote": "In July 2019, a scientific study of Kidd Mine in Canada discovered sulfur-breathing organisms which live", "answer": "Sulfur-breathing organisms living 2400 m below the surface that eat minerals such as pyrite." }
+    {
+      "id": "e1",
+      "document": "Entropy",
+      "question": "Who described this idea before Clausius gave it its modern name, and what did he call it?",
+      "pages": [
+        1
+      ],
+      "quote": "referred to by Scottish scientist and engineer William Rankine in 1850",
+      "answer": "William Rankine in 1850, who called it the thermodynamic function and heat-potential."
+    },
+    {
+      "id": "e2",
+      "document": "Entropy",
+      "question": "What did Count Rumford show about heat in 1789?",
+      "pages": [
+        2
+      ],
+      "quote": "could be created by friction, as when cannon bores are machined.",
+      "answer": "That heat could be created by friction, as when cannon bores are machined."
+    },
+    {
+      "id": "e3",
+      "document": "Entropy",
+      "question": "Can an engine get any work out of two heat reservoirs that are at the same temperature?",
+      "pages": [
+        4
+      ],
+      "quote": "if and only if there is a temperature difference between",
+      "answer": "No; by Carnot's theorem a heat engine produces work only if there is a temperature difference between its reservoirs."
+    },
+    {
+      "id": "e4",
+      "document": "Entropy",
+      "question": "What is the difference between an isolated system and a closed system?",
+      "pages": [
+        6
+      ],
+      "quote": "energy may not flow to and from an isolated system, but energy flow to and from a closed system is",
+      "answer": "Energy cannot flow into or out of an isolated system, but it can flow into or out of a closed system."
+    },
+    {
+      "id": "e5",
+      "document": "Entropy",
+      "question": "Does counting the arrangements of molecules give the same result as the heat-based way of measuring disorder?",
+      "pages": [
+        7
+      ],
+      "quote": "entropy was equivalent to the thermodynamic entropy to within a constant factor",
+      "answer": "Yes; Boltzmann showed the statistical definition equals the thermodynamic one up to a constant factor, the Boltzmann constant."
+    },
+    {
+      "id": "e6",
+      "document": "Entropy",
+      "question": "If a glass of ice water warms up in a room, does the total disorder of room plus glass go up or down?",
+      "pages": [
+        8,
+        9
+      ],
+      "quote": "energy from warmer to cooler always results in a net increase",
+      "answer": "It goes up: the ice water gains more entropy than the room loses, so there is a net increase."
+    },
+    {
+      "id": "e7",
+      "document": "Entropy",
+      "question": "What is the entropy of mixing?",
+      "pages": [
+        10
+      ],
+      "quote": "A special case of entropy increase, the entropy of mixing, occurs when two or more different substances",
+      "answer": "The entropy increase that happens when two or more different substances are mixed, even with no heat or work exchanged."
+    },
+    {
+      "id": "e8",
+      "document": "Entropy",
+      "question": "If an air conditioner makes a room more ordered, why doesn't that break the rule that disorder always grows?",
+      "pages": [
+        11
+      ],
+      "quote": "discharges to the outside air, always makes a bigger contribution to the entropy of the environment than",
+      "answer": "The heat dumped outside raises the environment's entropy more than the room's entropy falls, so the total still increases."
+    },
+    {
+      "id": "e9",
+      "document": "Entropy",
+      "question": "Using the Gibbs free energy equation, when is a reaction with positive ΔH and positive ΔS spontaneous?",
+      "pages": [
+        12
+      ],
+      "quote": "positive (endothermic, entropy-increasing), the reaction becomes spontaneous at sufficiently high",
+      "answer": "Only at sufficiently high temperatures, where the TΔS term dominates."
+    },
+    {
+      "id": "e10",
+      "document": "Entropy",
+      "question": "Why did von Neumann tell Claude Shannon to call his uncertainty function entropy?",
+      "pages": [
+        18
+      ],
+      "quote": "knows what entropy really is, so in a debate you will always",
+      "answer": "Because the name was already used in statistical mechanics, and because nobody really knows what entropy is, so he would win debates."
+    },
+    {
+      "id": "e11",
+      "document": "Entropy",
+      "question": "How do you actually measure how much disorder a substance has in a lab?",
+      "pages": [
+        19
+      ],
+      "quote": "The process of measurement goes as follows. First, a sample of the substance is cooled as close to",
+      "answer": "Cool the sample close to absolute zero, add small amounts of heat while recording temperature, then integrate to get the calorimetric entropy."
+    },
+    {
+      "id": "e12",
+      "document": "Entropy",
+      "question": "What did Bekenstein and Hawking show about the entropy of black holes?",
+      "pages": [
+        20
+      ],
+      "quote": "black holes have the maximum possible entropy of any object of equal size",
+      "answer": "That black holes have the maximum possible entropy of any object of equal size."
+    },
+    {
+      "id": "p1",
+      "document": "Photosynthesis",
+      "question": "Do all organisms that make food from light split water? What do some bacteria use instead?",
+      "pages": [
+        1
+      ],
+      "quote": "bacteriochlorophyll to split hydrogen sulfide as a",
+      "answer": "No; purple bacteria split hydrogen sulfide instead of water and release sulfur instead of oxygen."
+    },
+    {
+      "id": "p2",
+      "document": "Photosynthesis",
+      "question": "What stops a leaf from drying out in the sun?",
+      "pages": [
+        4
+      ],
+      "quote": "water-resistant waxy cuticle that protects the leaf from excessive evaporation",
+      "answer": "A water-resistant waxy cuticle on the leaf surface protects it from excessive evaporation."
+    },
+    {
+      "id": "p3",
+      "document": "Photosynthesis",
+      "question": "How is the cyclic light reaction different from the non-cyclic one?",
+      "pages": [
+        5
+      ],
+      "quote": "The cyclic reaction is similar to that of the non-cyclic but differs in that it generates only ATP",
+      "answer": "The cyclic reaction makes only ATP, no NADPH, and takes place only at photosystem I."
+    },
+    {
+      "id": "p4",
+      "document": "Photosynthesis",
+      "question": "In the Calvin cycle, how much of the glyceraldehyde 3-phosphate is used to regenerate ribulose 1,5-bisphosphate?",
+      "pages": [
+        6
+      ],
+      "quote": "Most (five out of six molecules) of the glyceraldehyde 3-phosphate produced are used to regenerate",
+      "answer": "Five out of six molecules are recycled to regenerate ribulose 1,5-bisphosphate."
+    },
+    {
+      "id": "p5",
+      "document": "Photosynthesis",
+      "question": "How do cacti take in carbon dioxide without losing too much water during the hot day?",
+      "pages": [
+        7
+      ],
+      "quote": "fix the CO2 at night, when their stomata are open",
+      "answer": "They use CAM: they open their stomata and fix CO2 at night, storing it as malic acid for use during the day."
+    },
+    {
+      "id": "p6",
+      "document": "Photosynthesis",
+      "question": "What is the typical photosynthetic efficiency of plants?",
+      "pages": [
+        8
+      ],
+      "quote": "Plants usually convert light into chemical energy with a photosynthetic efficiency of",
+      "answer": "Plants usually convert light into chemical energy with an efficiency of about 3 to 6 percent."
+    },
+    {
+      "id": "p7",
+      "document": "Photosynthesis",
+      "question": "What did Jan van Helmont conclude from weighing the soil and his growing potted plant?",
+      "pages": [
+        12
+      ],
+      "quote": "mass changed very little, he hypothesized that the mass of the growing",
+      "answer": "Since the soil mass barely changed, he concluded the plant's mass must come from the water he added."
+    },
+    {
+      "id": "p8",
+      "document": "Photosynthesis",
+      "question": "How did scientists prove that the oxygen plants give off comes from water and not from CO2?",
+      "pages": [
+        13
+      ],
+      "quote": "and Martin Kamen used radioactive isotopes to determine that the oxygen liberated in photosynthesis came from the",
+      "answer": "Samuel Ruben and Martin Kamen used radioactive isotopes to show the released oxygen comes from water."
+    },
+    {
+      "id": "p9",
+      "document": "Photosynthesis",
+      "question": "Who proposed the term photosynthesis, and when?",
+      "pages": [
+        14
+      ],
+      "quote": "In 1893, the American botanist Charles Reid Barnes proposed two terms, photosyntax and photosynthesis, for the",
+      "answer": "The American botanist Charles Reid Barnes in 1893."
+    },
+    {
+      "id": "p10",
+      "document": "Photosynthesis",
+      "question": "What happens when the carbon-fixing enzyme grabs oxygen instead of carbon dioxide?",
+      "pages": [
+        15
+      ],
+      "quote": "instead of carbon dioxide. This process, called photorespiration, uses energy, but does not produce sugars.",
+      "answer": "RuBisCO binds oxygen when CO2 is low; this is photorespiration, which uses energy but makes no sugar."
+    },
+    {
+      "id": "c1",
+      "document": "Cellular respiration",
+      "question": "Is fermentation the same thing as anaerobic respiration?",
+      "pages": [
+        1
+      ],
+      "quote": "which transfer electrons to organic molecules are called fermentation, which is also an anaerobic process,",
+      "answer": "No; fermentation transfers electrons to organic molecules and is anaerobic, but it is not respiration."
+    },
+    {
+      "id": "c2",
+      "document": "Cellular respiration",
+      "question": "Do plants release a lot of carbon dioxide themselves, even though they take it in?",
+      "pages": [
+        2
+      ],
+      "quote": "respiration accounts for about half of the CO2 generated annually by terrestrial ecosystems.",
+      "answer": "Yes; plant respiration produces about half of the CO2 generated each year by land ecosystems."
+    },
+    {
+      "id": "c3",
+      "document": "Cellular respiration",
+      "question": "What does the word glycolysis literally mean?",
+      "pages": [
+        3
+      ],
+      "quote": "Glycolysis literally means \"sugar splitting\"",
+      "answer": "Glycolysis literally means sugar splitting."
+    },
+    {
+      "id": "c4",
+      "document": "Cellular respiration",
+      "question": "What does the pyruvate dehydrogenase complex do?",
+      "pages": [
+        4
+      ],
+      "quote": "Pyruvate is oxidized to acetyl-CoA and CO2 by the pyruvate",
+      "answer": "It oxidizes pyruvate to acetyl-CoA and CO2, producing one NADH."
+    },
+    {
+      "id": "c5",
+      "document": "Cellular respiration",
+      "question": "In which part of the mitochondrion is most of the cell's energy currency made?",
+      "pages": [
+        5
+      ],
+      "quote": "mitochondrial cristae. It comprises the electron transport",
+      "answer": "In eukaryotes, oxidative phosphorylation takes place in the mitochondrial cristae."
+    },
+    {
+      "id": "c6",
+      "document": "Cellular respiration",
+      "question": "How do newborn babies and hibernating animals turn their fuel into heat instead of ATP?",
+      "pages": [
+        6
+      ],
+      "quote": "thermogenin is expressed in some cell types and is a channel that can transport protons",
+      "answer": "Thermogenin, an uncoupling protein in brown fat, lets protons leak back so the gradient makes heat instead of ATP."
+    },
+    {
+      "id": "c7",
+      "document": "Cellular respiration",
+      "question": "How does a cell slow down breaking down glucose when it already has plenty of energy?",
+      "pages": [
+        7
+      ],
+      "quote": "This happens through feedback inhibition, which allows molecules to control the activity of enzymes",
+      "answer": "By feedback inhibition: high ATP slows enzymes such as phosphofructokinase in glycolysis."
+    },
+    {
+      "id": "c8",
+      "document": "Cellular respiration",
+      "question": "What was discovered in Kidd Mine in Canada in 2019?",
+      "pages": [
+        8
+      ],
+      "quote": "In July 2019, a scientific study of Kidd Mine in Canada discovered sulfur-breathing organisms which live",
+      "answer": "Sulfur-breathing organisms living 2400 m below the surface that eat minerals such as pyrite."
+    }
   ],
   "notInNotes": [
-    { "id": "n1", "question": "Who built the first commercially successful steam engine?", "checkedTerms": ["Newcomen", "James Watt", "Savery", "first steam"] },
-    { "id": "n2", "question": "What does the zeroth law of thermodynamics say?", "checkedTerms": ["zeroth"] },
-    { "id": "n3", "question": "Who discovered the citric acid cycle, and when?", "checkedTerms": ["Hans Krebs", "Krebs,", "1937"] },
-    { "id": "n4", "question": "What did Lavoisier show about the link between breathing and burning?", "checkedTerms": ["Lavoisier"] },
-    { "id": "n5", "question": "How do enzymes speed up a reaction by lowering its activation energy?", "checkedTerms": ["activation energy", "activation", "catalyst"] },
-    { "id": "n6", "question": "What is Le Chatelier's principle?", "checkedTerms": ["Le Chatelier", "Chatelier"] },
-    { "id": "n7", "question": "How do guard cells open and close the stomata?", "checkedTerms": ["guard cell", "guard"] },
-    { "id": "n8", "question": "Who discovered ATP?", "checkedTerms": ["Lohmann", "discovered ATP", "1929"] }
+    {
+      "id": "n1",
+      "question": "Who built the first commercially successful steam engine?",
+      "checkedTerms": [
+        "Newcomen",
+        "James Watt",
+        "Savery",
+        "first steam"
+      ]
+    },
+    {
+      "id": "n2",
+      "question": "What does the zeroth law of thermodynamics say?",
+      "checkedTerms": [
+        "zeroth"
+      ]
+    },
+    {
+      "id": "n3",
+      "question": "Who discovered the citric acid cycle, and when?",
+      "checkedTerms": [
+        "Hans Krebs",
+        "Krebs,",
+        "1937"
+      ]
+    },
+    {
+      "id": "n4",
+      "question": "What did Lavoisier show about the link between breathing and burning?",
+      "checkedTerms": [
+        "Lavoisier"
+      ]
+    },
+    {
+      "id": "n5",
+      "question": "How do enzymes speed up a reaction by lowering its activation energy?",
+      "checkedTerms": [
+        "activation energy",
+        "activation",
+        "catalyst"
+      ]
+    },
+    {
+      "id": "n6",
+      "question": "What is Le Chatelier's principle?",
+      "checkedTerms": [
+        "Le Chatelier",
+        "Chatelier"
+      ]
+    },
+    {
+      "id": "n7",
+      "question": "How do guard cells open and close the stomata?",
+      "checkedTerms": [
+        "guard cell",
+        "guard"
+      ]
+    },
+    {
+      "id": "n8",
+      "question": "Who discovered ATP?",
+      "checkedTerms": [
+        "Lohmann",
+        "discovered ATP",
+        "1929"
+      ]
+    }
+  ],
+  "unrelated": [
+    {
+      "id": "u1",
+      "question": "What is the best recipe for chocolate cake?"
+    },
+    {
+      "id": "u2",
+      "question": "Who won the 2018 FIFA World Cup?"
+    },
+    {
+      "id": "u3",
+      "question": "How do I change a flat tyre on a car?"
+    },
+    {
+      "id": "u4",
+      "question": "What is the capital of Australia?"
+    },
+    {
+      "id": "u5",
+      "question": "How do I write a for loop in Python?"
+    },
+    {
+      "id": "u6",
+      "question": "What time does the sun set in Paris in June?"
+    }
   ]
 }

@@ -7,15 +7,24 @@ import { CHAT_QUESTION_MAX_CHARS, NOT_IN_NOTES_ANSWER, parseCitations, type Chat
 import type { Database } from '../db/db.module.ts';
 import { chunks, documents, topics } from '../db/schema.ts';
 import { CHAT_INSTRUCTIONS, CONTEXT_CHUNKS, chatPrompt, isReferenceTopic, lastQuestion, unsupportedPages } from './prompt.ts';
+import { cleanRewrite, fallbackQuery, isFollowUp, REWRITE_INSTRUCTIONS, rewritePrompt } from './rewrite.ts';
 import { SearchService, type SearchHit } from './search.service.ts';
 
-// The "not in your notes" gate (FR-11): if even the closest excerpt is farther than this (cosine
-// distance), the notes do not cover the question, and the language model is not called at all.
-// Loose on purpose. On the eval set (2026-12-11) the best result of answerable questions was 0.186
-// to 0.498 away, and of questions the notes do not answer 0.245 to 0.451: the ranges overlap, so
-// distance alone cannot tell them apart. This only stops clearly unrelated questions; the prompt
-// tells the model to say so for the rest. Phase 4 step 4 replaces it with the reranker's score.
-export const NOT_IN_NOTES_DISTANCE = 0.55;
+// The "not in your notes" gate (FR-11): if the reranker gives even the best excerpt a score below
+// this, the notes do not cover the question, and the language model is not called at all.
+// Tuned on the eval set (2026-12-11, mxbai-rerank-xsmall-v1): the best excerpt scored 0.048 to 0.97
+// for answerable questions and 0.006 to 0.020 for unrelated ones (chocolate cake, football).
+// It does NOT catch near misses: "Who discovered ATP?" when the notes explain ATP but not its
+// history scores 0.08 to 0.78, as high as real answers. For those, the prompt tells the model to
+// reply NOT_IN_NOTES_ANSWER. The gate saves a model call (and quota) for the obvious cases.
+// The score is not absolute either: "Who won the 2018 FIFA World Cup?" scored 0.128 against a
+// 3-sentence note about plants. A threshold high enough to stop that would refuse real answers
+// (the lowest answerable question scored 0.048), so such questions are left to the model too.
+export const NOT_IN_NOTES_SCORE = 0.03;
+
+// The longest a follow-up rewrite may take, fallbacks included. Groq rewrites in well under a
+// second; a slow fallback provider would hold the answer back for tens of seconds (NFR-4).
+const REWRITE_TIMEOUT_MS = 4_000;
 
 // What the browser receives is the AI SDK's "UI message stream": one JSON chunk per event
 // (start, text-delta, ..., finish), as server-sent events. useChat() turns it into a message.
@@ -40,21 +49,24 @@ export class ChatService {
     }
     const started = performance.now();
 
-    // 1. Retrieve: the user's excerpts closest to the question.
-    const hits = await this.search.search(userId, question, { documentId: request.documentId });
+    // 1. A follow-up ("where does it happen?") becomes a question that stands on its own.
+    const standalone = await this.standaloneQuestion(request.messages, question);
+
+    // 2. Retrieve: vector + keyword search, merged, reranked (SearchService).
+    const hits = await this.search.search(userId, standalone, { documentId: request.documentId });
     const best = hits[0];
-    if (!best || best.distance > NOT_IN_NOTES_DISTANCE) {
-      this.logger.log(`Not in the notes (best distance ${best?.distance.toFixed(3) ?? 'none'}): no model call`);
+    if (!best || best.score < NOT_IN_NOTES_SCORE) {
+      this.logger.log(`Not in the notes (best score ${best?.score.toFixed(3) ?? 'none'}): no model call`);
       return streamOf([{ type: 'start' }, { type: 'data-not-in-notes', data: await this.notInNotes(hits) }, { type: 'finish' }]);
     }
     const sources = hits.slice(0, CONTEXT_CHUNKS);
 
-    // 2. Generate: the model answers from the excerpts only, streamed word by word. Model `chat`
+    // 3. Generate: the model answers from the excerpts only, streamed word by word. Model `chat`
     // is Groq first, then the other providers (src/llm/llm.models.ts).
     const answer = this.ai.streamText({
       model: 'chat',
       instructions: CHAT_INSTRUCTIONS,
-      prompt: chatPrompt(question, sources, request.explainLikeNew ?? false),
+      prompt: chatPrompt(standalone, sources, request.explainLikeNew ?? false),
       temperature: 0.2, // low: stick to the excerpts' wording rather than being creative
       label: 'chat',
     });
@@ -102,6 +114,34 @@ export class ChatService {
       // The browser went away (tab closed, Stop pressed): stop the model call too.
       cancel: (reason) => reader.cancel(reason),
     });
+  }
+
+  // FR-14: the question to search for and answer. The first question as it is; a follow-up
+  // rewritten by the model with the conversation so far. Never fails: if the model does not answer
+  // in time, the previous question and this one together are a usable search query.
+  private async standaloneQuestion(messages: ChatRequest['messages'], question: string): Promise<string> {
+    if (!isFollowUp(messages)) return question;
+    const started = performance.now();
+    try {
+      const { text } = await this.ai.generateText({
+        model: 'chat',
+        instructions: REWRITE_INSTRUCTIONS,
+        prompt: rewritePrompt(messages),
+        temperature: 0,
+        maxOutputTokens: 300, // a question; gpt-oss's short reasoning counts too
+        abortSignal: AbortSignal.timeout(REWRITE_TIMEOUT_MS),
+        label: 'rewrite',
+      });
+      const rewritten = cleanRewrite(text);
+      if (rewritten) {
+        this.logger.log(`Follow-up rewritten in ${Math.round(performance.now() - started)} ms: "${question}" -> "${rewritten}"`);
+        return rewritten;
+      }
+      this.logger.warn(`Unusable rewrite: "${text.slice(0, 200)}"`);
+    } catch (err) {
+      this.logger.warn(`Rewrite failed after ${Math.round(performance.now() - started)} ms: ${String(err)}`);
+    }
+    return fallbackQuery(messages);
   }
 
   // NFR-3: every page the answer cites must be one of the retrieved excerpts' pages.

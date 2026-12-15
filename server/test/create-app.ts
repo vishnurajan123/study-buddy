@@ -4,6 +4,7 @@ import { FakeModel, overrideModels, type FakeModelCall } from '@nestjs/ai/testin
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.ts';
 import { configureApp } from '../src/app.setup.ts';
+import { REWRITE_INSTRUCTIONS } from '../src/rag/rewrite.ts';
 
 // Every e2e test boots the app through this, so no test ever calls a real language model (that
 // would spend the free-tier quota and give different answers each run).
@@ -13,11 +14,19 @@ import { configureApp } from '../src/app.setup.ts';
 // (vitest.config.ts also gives tests their own queue prefix and a fake Gemini key.)
 export async function createTestApp(): Promise<INestApplication<App>> {
   const builder = Test.createTestingModule({ imports: [AppModule] });
-  overrideModels(builder, { default: new FakeModel(fakeTopics), chat: new FakeModel(fakeChat) });
+  const chat = new FakeModel(fakeChat);
+  overrideModels(builder, { default: new FakeModel(fakeTopics), chat });
   const app = (await builder.compile()).createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
+  chatModels.set(app, chat);
   return app;
+}
+
+// The fake `chat` model of an app: tests read `.calls` to see what the model was sent.
+const chatModels = new WeakMap<INestApplication<App>, FakeModel>();
+export function chatModelOf(app: INestApplication<App>): FakeModel {
+  return chatModels.get(app)!;
 }
 
 // A document whose text contains this marker gets a model failure instead of topics.
@@ -43,12 +52,22 @@ function fakeTopics(call: FakeModelCall) {
 
 // A question containing this marker gets a model failure instead of an answer.
 export const FAIL_CHAT_MARKER = 'FAIL-CHAT';
+// A follow-up containing this marker gets a failed rewrite (the answer itself still works).
+export const FAIL_REWRITE_MARKER = 'FAIL-REWRITE';
 
 // Answers a chat question like a model would, citing the page of the first excerpt it was given:
 // "[Source 1] Plant biology, p.1" in the prompt -> "... [p.1]". In "explain like I'm new" mode it
 // starts with "Simply put:", so tests can see the mode reached the model.
+//
+// Follow-up rewrites (FR-14) use the same model: those get "<question> (about: <first question>)".
 function fakeChat(call: FakeModelCall) {
   const prompt = call.lastUserMessage ?? '';
+  if (call.instructions === REWRITE_INSTRUCTIONS) {
+    if (prompt.includes(FAIL_REWRITE_MARKER)) return new Error('fake provider is down');
+    const question = /^QUESTION TO REWRITE: (.*)$/m.exec(prompt)?.[1];
+    const first = /^Student: (.*)$/m.exec(prompt)?.[1];
+    return { text: `${question} (about: ${first})` };
+  }
   if (prompt.includes(FAIL_CHAT_MARKER)) return new Error('fake provider is down');
   const page = /^\[Source 1\] .*, p\.(\d+)/m.exec(prompt)?.[1] ?? '?';
   const simple = prompt.includes("Explain like I'm new") ? 'Simply put: ' : '';

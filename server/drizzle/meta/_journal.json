@@ -43,6 +43,13 @@
       "when": 1796917316171,
       "tag": "0005_topics",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797006579608,
+      "tag": "0006_keyword_search",
+      "breakpoints": true
     }
   ]
 }

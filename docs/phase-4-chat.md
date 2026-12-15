@@ -7,7 +7,7 @@ It is built in five steps, each a separate commit (plan approved 2026-12-11):
 1. **Vector search and source text**: find the chunks closest to a question; `GET /api/chunks/:id`; the evaluation script. *Done.*
 2. **Streaming `/api/chat`**: answer from the top 5 chunks, streamed word by word, with the "not in your notes" gate, "Explain like I'm new" and the citation check. *Done.*
 3. **Ask page**: `/ask` in the Figma theme, with `useChat`, citation tags and the source panel. *Done.*
-4. **Better search**: keyword search, Reciprocal Rank Fusion, a local reranker, follow-up questions rewritten.
+4. **Better search**: keyword search, Reciprocal Rank Fusion, a local reranker, follow-up questions rewritten. *Done.*
 5. **Checkpoint**: hit rate@5 at least 80%, refusals for questions the notes do not answer, every citation opens the right text.
 
 Decisions taken with the plan:
@@ -338,3 +338,149 @@ Headless Edge, a new user with the Cellular respiration PDF, the real API and mo
 4. Turn on **Explain like I'm new**, ask again, and compare.
 5. Narrow the window below 1024 px (or use the device toolbar, F12) and open a tag.
 6. In DevTools, Network tab, click the `chat` request and open **EventStream**: the same events you saw with curl in step 2, now arriving in the browser.
+
+## Step 4: better search (keywords, fusion, reranker, follow-ups)
+
+### 4.1 What you get
+
+The same chat, with better excerpts behind it:
+
+```
+question ──(follow-up? rewrite it)──> standalone question
+   ├─> vector search  (top 20, meaning)          ┐
+   └─> keyword search (top 20, exact words)      ├─> RRF merge -> top 10 -> reranker -> best first
+                                                 ┘
+best score < 0.03 ?  -> "not in your notes", no model call
+otherwise            -> top 5 excerpts to the model, as in step 2
+```
+
+Measured on the eval set (30 questions, `bun run eval`, 2026-12-11):
+
+| Search | hit rate@5 | hit rate@1 | MRR |
+| --- | --- | --- | --- |
+| Vector only (step 1) | 83% (25/30) | 57% (17/30) | 0.68 |
+| Keyword only | 90% (27/30) | 70% (21/30) | 0.79 |
+| Vector + keyword, fused | 90% (27/30) | 67% (20/30) | 0.77 |
+| **Fused + reranker (now)** | **93% (28/30)** | **90% (27/30)** | **0.91** |
+
+NFR-2 asks for 80% at @5. The bigger change is @1: the right page is now first for 27 of 30 questions, so the model reads the best excerpt first. 30 questions is a small set: one question is 3 percentage points, so read differences of one or two questions as noise.
+
+Files: `drizzle/0006_keyword_search.sql`, `src/rag/search.service.ts`, `src/rag/fusion.ts`, `src/embeddings/reranker.service.ts`, `src/rag/rewrite.ts`, `src/rag/chat.service.ts`, `eval/run.ts`.
+
+### 4.2 Keyword search: Postgres full-text search
+
+Vector search finds meaning ("disorder" ~ "entropy") but is weak on exact rare words: a name, a model number, "Kidd Mine". Keyword search is the opposite. Postgres has it built in.
+
+**The column.** Migration 0006 adds `chunks.tsv`, a `tsvector`: the chunk's text reduced to normalized words with positions:
+
+```sql
+select to_tsvector('english', 'The cells respire');   -- 'cell':2 'respir':3
+```
+
+"The" is a stop word and is dropped; "cells" and "respire" are **stemmed** (cut to their root), so "respiration" and "respire" match. It is a **generated column** (`GENERATED ALWAYS AS (to_tsvector('english', text)) STORED`): Postgres fills it on every insert, for the 174 existing chunks too when the migration ran. Our code never writes it. Drizzle has no `tsvector` type, so `schema.ts` declares one with `customType`.
+
+**The index.** A GIN index ("generalized inverted index") on `tsv`: word -> the chunks containing it, like the index at the back of a book. Without it every search reads every chunk.
+
+**The query.** `plainto_tsquery` turns the question into the same kind of words joined with AND: `'glycolysi' & 'liter' & 'mean'`. A question's words are rarely all in one excerpt, so we swap AND for OR and let `ts_rank` put chunks with more (and rarer) matches first:
+
+```sql
+to_tsquery('english', replace(plainto_tsquery('english', $question)::text, ' & ', ' | '))
+```
+
+The question is passed as a parameter (`${question}` in Drizzle's `sql` template becomes `$1`), never pasted into the SQL text: no SQL injection. A question of stop words only ("what is it?") gives an empty query, which matches nothing; a test checks that it is not an error.
+
+Keyword search alone scored 90% on the eval set, better than vector search. The questions use the articles' vocabulary more than expected; on paraphrased questions vector search wins. That is the reason to use both.
+
+### 4.3 Reciprocal Rank Fusion: merging two lists
+
+The two lists score in different units: a cosine distance (0 to 2, lower is better) and a `ts_rank` (any positive number, higher is better). They cannot be added. RRF uses only the **positions**:
+
+```
+score(chunk) = sum over the lists it is in of 1 / (60 + rank)      rank starts at 0
+```
+
+Example: chunk A is 1st in vector search and 4th in keyword search: 1/60 + 1/63 = 0.0325. Chunk B is 2nd in both: 1/61 + 1/61 = 0.0328. B wins: being good in both beats being best in one. The 60 (from the original paper) flattens the curve so 1st place is not worth hugely more than 5th. `src/rag/fusion.ts` is 10 lines and has unit tests with these numbers.
+
+### 4.4 The reranker: reading question and excerpt together
+
+The embedding model is a **bi-encoder**: it turns the question and each chunk into a vector *separately*, and compares vectors. Fast (chunk vectors are computed once, at upload), but it never sees the two texts side by side.
+
+A **cross-encoder** (reranker) takes the pair as one input, `[CLS] question [SEP] excerpt [SEP]`, and outputs one number: does this excerpt answer this question? Much more accurate, much slower: one full model run per pair, at question time. So search does recall (find ~29 plausible candidates fast) and the reranker does precision (order the top 10).
+
+RN comparison: like a FlatList that first filters by a cheap index, then runs an expensive comparison only on what is visible.
+
+`RerankerService` (in `EmbeddingsModule`, next to the embedding model) loads the model with transformers.js like the embedding model: `AutoTokenizer` + `AutoModelForSequenceClassification`, q8, cached in `server/models`, loaded once on first use. `sigmoid(logit)` turns the output into a 0 to 1 score.
+
+**Choosing the model.** The plan was to compare the SRS's `bge-reranker-base` with a small MiniLM. Measured on the eval set (q8, this laptop's CPU):
+
+| Model | Download | Per excerpt | @5 | @1 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| (no reranker) | | | 27/30 | 20/30 | 0.77 |
+| ms-marco-MiniLM-L-6-v2 | 23 MB | ~25 ms | 25/30 | 21/30 | 0.78 |
+| bge-reranker-base (SRS) | 279 MB | ~95 ms | 27/30 | 15/30 | 0.66 |
+| **mxbai-rerank-xsmall-v1** | 92 MB | ~124 ms | 28/30 | 27/30 | 0.91 |
+
+- MiniLM is trained on web search queries; it made the order *worse*.
+- bge-reranker-base needed 2.8 s for all candidates (with 0.6 s to the model's first word, over the 3 s of NFR-4) and still pushed right answers down.
+- mxbai-rerank-xsmall-v1 (mixedbread.ai, Apache 2.0) was a third candidate, added after both disappointed. It is the slowest per excerpt, so only the **top 10** of the fused list are reranked: the same 28/30 and 27/30 as reranking all ~29, in ~1.2 s instead of 3.5 s.
+
+To be sure the bad results were the models and not our code, both were checked on obvious pairs first ("capital of France" with a sentence about Paris scored high, with a sentence about entropy very low). `RERANKER_MODEL=<id> bun run eval` repeats the comparison.
+
+### 4.5 The gate, now on the reranker's score
+
+Step 2's gate used vector distance, which could not tell answerable questions from the rest (the ranges overlapped). The reranker's best score (top 10, eval set):
+
+| Questions | Best score |
+| --- | --- |
+| Answerable (30) | 0.048 to 0.975, median 0.60 |
+| Near misses (8): about the subject, but the notes do not say it ("Who discovered ATP?") | 0.075 to 0.777 |
+| Unrelated (6): chocolate cake, football, Python loops | 0.007 to 0.020 |
+
+So `NOT_IN_NOTES_SCORE = 0.03`: the gate refuses all 6 unrelated questions and none of the 30 answerable ones, without a model call. It cannot catch near misses: their scores look like real answers. Those reach the model, whose prompt says to reply exactly "Your notes don't cover this." (it did, for "Who discovered ATP?"), and the page shows the same card.
+
+The score is also not absolute. "Who won the 2018 FIFA World Cup?" scored 0.128 against a three-sentence note about plants in a test; a threshold high enough to stop it would refuse real answers. Same outcome: the model refuses. **The gate saves quota on obvious cases; FR-11 is really guaranteed by the prompt.** That is a typical result for RAG: thresholds tuned on one set of documents do not transfer cleanly to others, so never let one score be the only safety check.
+
+### 4.6 Follow-up questions (FR-14)
+
+"Where does it happen?" is a useless search query: "it" is in an earlier message. So for a follow-up (any question after the first), the server first asks model `chat` (Groq) to rewrite it:
+
+```
+Student: What does the word glycolysis literally mean?
+Tutor: Glycolysis literally means "sugar splitting" .
+QUESTION TO REWRITE: Where in the cell does it happen?
+-> Where in the cell does glycolysis happen?
+```
+
+- The browser already sends the whole conversation (`useChat` posts every message), so no server-side chat storage is needed.
+- Only the last 6 messages, earlier answers cut to 400 characters and without their [p.N] tags: enough to resolve "it", cheap in tokens.
+- The rewritten question is used for search, reranking **and** the answer prompt, so the model answers the full question too.
+- `temperature: 0` (no creativity wanted), `maxOutputTokens: 300`, and an `AbortSignal.timeout(4000)` over the whole call including fallbacks: a slow provider must not hold the answer back. If the rewrite fails or times out, search uses the previous question and this one joined together. Crude, but the keywords of both reach the search.
+- The first question of a chat is never rewritten: no extra call.
+
+Measured: rewrites took 243 to 348 ms on Groq.
+
+### 4.7 Measured live (2026-12-11, through the website's proxy)
+
+Cellular respiration PDF, Groq `openai/gpt-oss-120b`:
+
+| Question | First word | Result |
+| --- | --- | --- |
+| What does the word glycolysis literally mean? | 2.2 s (incl. 0.9 s loading the reranker once) | "sugar splitting" [p.2-3] |
+| Where in the cell does it happen? (follow-up) | 1.9 s | rewritten to "...does glycolysis happen?"; cytosol [p.2-3] |
+| And how much ATP does it produce? (follow-up) | 1.8 s | net 2 ATP [p.2-3] [p.3-4] |
+| What is the best recipe for chocolate cake? | 1.1 s | gate (score 0.011), no model call |
+| Who discovered ATP? (near miss) | 1.5 s | the model: "Your notes don't cover this." |
+
+The cost of better search: the first word comes ~1.2 s later than in step 2 (reranking). Still inside NFR-4's 3 s.
+
+### 4.8 Tests
+
+- Unit: `fusion.spec.ts` (RRF order and arithmetic), `rewrite.spec.ts` (follow-up detection, the rewrite prompt, cleaning the reply, the fallback).
+- e2e `rag.e2e-spec.ts`: keyword search matches stemmed words with OR; a stop-words-only question gives an empty list. The ranking test now compares reranker scores.
+- e2e `chat.e2e-spec.ts`: the first question is not rewritten; a follow-up is rewritten with the conversation and answered as rewritten; a failed rewrite falls back to both questions; an unrelated question is refused by the gate with no model call. The fake model (`test/create-app.ts`) answers rewrite calls too, and tests read its `calls`.
+
+### 4.9 Try it yourself
+
+1. `bun run eval` in `server`: the four stages, the misses, the gate.
+2. In the app, ask a question, then "where does it happen?" and watch the API terminal: `Follow-up rewritten in ... ms: "..." -> "..."`.
+3. In psql: `select to_tsvector('english', 'Mitochondria produce most ATP');` and `select plainto_tsquery('english', 'Which organelles produced it?');`. Compare the stems.
