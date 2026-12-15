@@ -7,6 +7,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { useDocuments } from '@/hooks/queries/use-documents';
 import { getErrorMessage } from '@/services/api';
 import { DeleteDialog, RenameDialog } from './document-dialogs';
+import { FindTopicsButton } from './find-topics-button';
 import { RowMenu } from './row-menu';
 import { TopicsDialog } from './topics-dialog';
 
@@ -102,6 +103,8 @@ function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: A
           >
             {doc.topicCount}
           </button>
+        ) : doc.status === 'ready' ? (
+          <FindTopicsButton doc={doc} />
         ) : (
           '-'
         )}
@@ -125,7 +128,7 @@ function DocumentRows({ docs, onAction }: { docs: DocumentDto[]; onAction: (a: A
 // The small line under a document's name: why it failed, which pages had no text, or where it came from.
 function RowNote({ doc }: { doc: DocumentDto }) {
   if (doc.status === 'failed' && doc.error) return <p className="text-caption text-mark-red">{doc.error}</p>;
-  if (doc.status === 'processing') return <p className="text-caption text-ink-tertiary">Reading the text…</p>;
+  if (doc.status === 'processing') return <p className="text-caption text-ink-tertiary">Reading the text and finding topics…</p>;
   if (doc.emptyPages.length > 0) {
     // FR-6: the rest of the document works; these pages are left out of answers, cards and quizzes.
     return <p className="text-caption text-mark-amber">No selectable text on {pageList(doc.emptyPages)}, skipped</p>;

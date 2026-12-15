@@ -32,11 +32,17 @@ export function chatModelOf(app: INestApplication<App>): FakeModel {
 // A document whose text contains this marker gets a model failure instead of topics.
 export const FAIL_TOPICS_MARKER = 'FAIL-TOPICS';
 
+// Every topics call fails while this is on: "the provider is out of quota", then "back again".
+let topicsDown = false;
+export function setTopicsDown(down: boolean): void {
+  topicsDown = down;
+}
+
 // Answers the topics call like a model would: excerpts 1..n of the prompt split into two topics
 // ("Topic one", "Topic two"), or one topic for a single excerpt.
 function fakeTopics(call: FakeModelCall) {
   const prompt = call.lastUserMessage ?? '';
-  if (prompt.includes(FAIL_TOPICS_MARKER)) return new Error('fake provider is down');
+  if (topicsDown || prompt.includes(FAIL_TOPICS_MARKER)) return new Error('fake provider is down');
   const count = prompt.split('\n').filter((line) => /^\[\d+\] /.test(line)).length;
   const all = Array.from({ length: count }, (_, i) => i + 1);
   const half = Math.ceil(count / 2);

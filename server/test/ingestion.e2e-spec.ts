@@ -10,7 +10,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { authResponseSchema, documentDetailSchema, documentListSchema, documentSchema, type DocumentDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
-import { FAIL_TOPICS_MARKER, createTestApp } from './create-app.ts';
+import { FAIL_TOPICS_MARKER, createTestApp, setTopicsDown } from './create-app.ts';
 import { chunks, documents, users } from '../src/db/schema.ts';
 import { IngestionRecovery } from '../src/ingestion/ingestion.recovery.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
@@ -126,6 +126,30 @@ describe('Ingestion (e2e)', () => {
     const rows = await chunksOf(doc.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.topicId).toBeNull(); // searchable, just not in a topic
+  });
+
+  it('"Find topics" processes a document without topics again, once the model is back', async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const sentence = 'Osmosis moves water across a membrane towards the side with more dissolved salt. ';
+    setTopicsDown(true);
+    let doc: DocumentDetailDto;
+    try {
+      doc = await waitUntilProcessed((await upload(makePdf([Array.from({ length: 25 }, () => sentence)]), 'osmosis.pdf')).id);
+    } finally {
+      setTopicsDown(false);
+    }
+    expect(doc).toMatchObject({ status: 'ready', topicCount: 0 });
+
+    const res = await request(app.getHttpServer()).post(`/api/documents/${doc.id}/topics`).set(auth).expect(202);
+    expect(documentSchema.parse(res.body).status).toBe('processing'); // queued, not done
+    const again = await waitUntilProcessed(doc.id);
+    expect(again).toMatchObject({ status: 'ready', topicCount: 1 });
+    expect((await chunksOf(doc.id)).every((r) => r.topicId === again.topics[0]!.id)).toBe(true);
+
+    // Only for a document without topics: a second click would replace the chunks cards point at.
+    const twice = await request(app.getHttpServer()).post(`/api/documents/${doc.id}/topics`).set(auth).expect(409);
+    expect(twice.body.message).toBe('This document already has topics.');
+    await request(app.getHttpServer()).post(`/api/documents/${randomUUID()}/topics`).set(auth).expect(404);
   });
 
   it('fails a PDF with no text at all (a scanned PDF, FR-6)', async () => {

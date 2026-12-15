@@ -7,8 +7,14 @@ export type ChunkForTopics = { text: string; pageStart: number; pageEnd: number 
 export type CleanTopic = { name: string; summary: string; claims: number[] }; // claims: 0-based chunk indexes
 export type TopicResult = { topics: { name: string; summary: string }[]; chunkTopic: number[] };
 
-const PREVIEW_CHARS = 400; // SRS: "short previews of all chunks", about 80 words each
-const MAX_PROMPT_CHARS = 120_000; // about 30,000 tokens: keeps a long book inside free-tier limits
+// The prompt has a fixed size budget, whatever the document's length. Measured on our notes: about
+// 3 characters per token. 15,000 characters = about 5,000 tokens, which leaves room for the
+// instructions and the answer inside Groq's free tier (it refuses any request over 8,000 tokens a
+// minute: a 27-page PDF at 400 characters per excerpt asked for 11,067 and got no topics).
+const PROMPT_BUDGET_CHARS = 15_000;
+const LINE_OVERHEAD = 20; // "[82] (p. 12-13) " and the line break
+const MAX_PREVIEW_CHARS = 400; // SRS: "short previews of all chunks", about 80 words each
+const MIN_PREVIEW_CHARS = 120; // below this a preview says too little to name its topic
 
 // How many topics to ask for: 5 to 15, but never more than there are chunks (a 2-chunk note
 // cannot have 5 topics).
@@ -28,14 +34,29 @@ export function topicInstructions(chunkCount: number): string {
   ].join(' ');
 }
 
-// "[3] (p. 4-5) The Krebs cycle ..." for every chunk, shortened so the whole list stays small.
-export function topicPrompt(title: string, chunks: ChunkForTopics[]): string {
-  const perChunk = Math.max(120, Math.min(PREVIEW_CHARS, Math.floor(MAX_PROMPT_CHARS / Math.max(chunks.length, 1))));
-  const lines = chunks.map((c, i) => {
+// Which chunks the prompt shows (0-based indexes). All of them while each still gets
+// MIN_PREVIEW_CHARS; for a long document an evenly spaced sample (about 107). A chunk left out
+// still gets a topic: assignChunks() gives it the closest one by meaning.
+export function excerptsToShow(chunkCount: number): number[] {
+  const fit = Math.floor(PROMPT_BUDGET_CHARS / (MIN_PREVIEW_CHARS + LINE_OVERHEAD));
+  const shown = Math.min(chunkCount, fit);
+  return Array.from({ length: shown }, (_, k) => Math.floor((k * chunkCount) / shown));
+}
+
+// "[3] (p. 4-5) The Krebs cycle ..." for every shown chunk, each preview as long as the budget
+// allows. The model sees the excerpts numbered 1, 2, 3...; `shown` maps those numbers back to chunks.
+export function topicPrompt(title: string, chunks: ChunkForTopics[]): { prompt: string; shown: number[] } {
+  const shown = excerptsToShow(chunks.length);
+  const perChunk = Math.max(
+    MIN_PREVIEW_CHARS,
+    Math.min(MAX_PREVIEW_CHARS, Math.floor(PROMPT_BUDGET_CHARS / Math.max(shown.length, 1)) - LINE_OVERHEAD),
+  );
+  const lines = shown.map((index, k) => {
+    const c = chunks[index]!;
     const pages = c.pageStart === c.pageEnd ? `p. ${c.pageStart}` : `p. ${c.pageStart}-${c.pageEnd}`;
-    return `[${i + 1}] (${pages}) ${preview(c.text, perChunk)}`;
+    return `[${k + 1}] (${pages}) ${preview(c.text, perChunk)}`;
   });
-  return `Document: "${title}"\n\nExcerpts:\n${lines.join('\n')}`;
+  return { prompt: `Document: "${title}"\n\nExcerpts:\n${lines.join('\n')}`, shown };
 }
 
 function preview(text: string, max: number): string {
@@ -47,13 +68,14 @@ function preview(text: string, max: number): string {
 
 // Models make small mistakes: an empty or very long name, the same topic twice, excerpt numbers
 // that do not exist, too many topics. Fix what can be fixed, drop the rest.
-export function cleanGrouping(answer: TopicGrouping, chunkCount: number): CleanTopic[] {
+// `shown` is topicPrompt's map from excerpt number (1-based) to chunk index.
+export function cleanGrouping(answer: TopicGrouping, shown: number[], chunkCount: number): CleanTopic[] {
   const byName = new Map<string, CleanTopic>();
   for (const topic of answer.topics) {
     const name = shorten(topic.name, 80);
     if (!name) continue;
     // Excerpts are numbered from 1 in the prompt; chunks from 0 in code.
-    const claims = topic.excerpts.filter((n) => Number.isInteger(n) && n >= 1 && n <= chunkCount).map((n) => n - 1);
+    const claims = topic.excerpts.filter((n) => Number.isInteger(n) && n >= 1 && n <= shown.length).map((n) => shown[n - 1]!);
     const same = byName.get(name.toLowerCase());
     if (same) same.claims.push(...claims); // the same topic twice: merge
     else byName.set(name.toLowerCase(), { name, summary: shorten(topic.summary, 300), claims });

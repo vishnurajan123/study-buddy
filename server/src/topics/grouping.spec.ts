@@ -1,4 +1,4 @@
-import { assignChunks, cleanGrouping, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
+import { assignChunks, cleanGrouping, excerptsToShow, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
 
 const topic = (name: string, excerpts: number[], summary = `About ${name}.`) => ({ name, summary, excerpts });
 
@@ -14,10 +14,11 @@ describe('topicRange', () => {
 
 describe('topicPrompt', () => {
   it('numbers the excerpts from 1, with their pages, as short one-line previews', () => {
-    const prompt = topicPrompt('Thermo', [
+    const { prompt, shown } = topicPrompt('Thermo', [
       { text: 'Entropy\n\nmeasures   disorder.', pageStart: 1, pageEnd: 1 },
       { text: 'word '.repeat(300), pageStart: 2, pageEnd: 3 },
     ]);
+    expect(shown).toEqual([0, 1]);
     expect(prompt).toContain('Document: "Thermo"');
     expect(prompt).toContain('[1] (p. 1) Entropy measures disorder.');
     const second = prompt.split('\n').find((l) => l.startsWith('[2]'))!;
@@ -25,17 +26,44 @@ describe('topicPrompt', () => {
     expect(second.length).toBeLessThan(420); // shortened to about 400 characters
     expect(second.endsWith('…')).toBe(true);
   });
+
+  // The 27-page PDF that Groq refused had 82 chunks: 33,618 characters at 400 per preview.
+  it('stays within the size budget however long the document is', () => {
+    const chunk = (i: number) => ({ text: `excerpt ${i} ${'word '.repeat(300)}`, pageStart: i, pageEnd: i + 1 });
+    for (const count of [82, 107, 300, 2000]) {
+      const { prompt } = topicPrompt('Long', Array.from({ length: count }, (_, i) => chunk(i)));
+      expect(prompt.length).toBeLessThanOrEqual(15_100); // the budget plus the title line
+    }
+  });
+});
+
+describe('excerptsToShow', () => {
+  it('shows every chunk while they fit, then an evenly spaced sample from start to end', () => {
+    expect(excerptsToShow(3)).toEqual([0, 1, 2]);
+    expect(excerptsToShow(107)).toHaveLength(107);
+    const sample = excerptsToShow(1000);
+    expect(sample).toHaveLength(107);
+    expect(sample[0]).toBe(0);
+    expect(sample.at(-1)).toBeGreaterThan(985);
+    expect(new Set(sample).size).toBe(107); // no chunk twice
+  });
 });
 
 describe('cleanGrouping', () => {
   it('turns 1-based excerpt numbers into chunk indexes and drops ones that do not exist', () => {
-    const [t] = cleanGrouping({ topics: [topic('Entropy', [1, 3, 0, 7, 2.5])] }, 3);
+    const [t] = cleanGrouping({ topics: [topic('Entropy', [1, 3, 0, 7, 2.5])] }, [0, 1, 2], 3);
     expect(t!.claims).toEqual([0, 2]);
+  });
+
+  it('maps excerpt numbers through the sample shown to the model', () => {
+    const [t] = cleanGrouping({ topics: [topic('Entropy', [1, 2, 3])] }, [0, 10, 20], 30);
+    expect(t!.claims).toEqual([0, 10, 20]);
   });
 
   it('merges a topic named twice, drops empty names, trims long ones', () => {
     const topics = cleanGrouping(
       { topics: [topic('Entropy', [1]), topic('  ', [2]), topic('entropy', [2]), topic('x'.repeat(100), [3])] },
+      [0, 1, 2],
       3,
     );
     expect(topics.map((t) => t.claims)).toEqual([[0, 1], [2]]);
@@ -44,8 +72,9 @@ describe('cleanGrouping', () => {
 
   it('keeps at most as many topics as allowed', () => {
     const many = Array.from({ length: 20 }, (_, i) => topic(`Topic ${i}`, [i + 1]));
-    expect(cleanGrouping({ topics: many }, 40)).toHaveLength(15);
-    expect(cleanGrouping({ topics: many }, 3)).toHaveLength(3);
+    const all = (n: number) => Array.from({ length: n }, (_, i) => i);
+    expect(cleanGrouping({ topics: many }, all(40), 40)).toHaveLength(15);
+    expect(cleanGrouping({ topics: many }, all(3), 3)).toHaveLength(3);
   });
 });
 

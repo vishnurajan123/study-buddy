@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger, NotFoundException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { StorageDisk, type StoredUpload } from '@nestjs/storage';
@@ -8,7 +8,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { DocumentDetailDto, DocumentDto, DocumentSource, PasteNotesInput, TopicDto } from 'core';
 import type { Database } from '../db/db.module.ts';
 import { chunks, documents, topics, type Document } from '../db/schema.ts';
-import { INGESTION_QUEUE, type IngestionJob } from '../ingestion/ingestion.queue.ts';
+import { INGESTION_QUEUE, queueAgain, type IngestionJob } from '../ingestion/ingestion.queue.ts';
 import { SOURCE_BY_TYPE, TEXT_TYPE, WRONG_TYPE_MESSAGE, baseType, titleFromFileName } from './upload.ts';
 
 // Documents: create (upload or paste), list, rename, delete (FR-3, FR-7).
@@ -82,6 +82,41 @@ export class DocumentsService {
     const [row] = await this.db.update(documents).set({ title }).where(this.owned(userId, id)).returning();
     if (!row) throw new DocumentNotFound();
     return toDocumentDto(row, await this.topicCount(row.id));
+  }
+
+  // "Find topics" (FR-8) for a ready document that got none, because every model failed during
+  // processing (free-tier quota used up, no network). It runs the whole processing job again: the
+  // document goes back to 'processing', so the page polls, shows the badge, and recovery restarts it
+  // after a crash, all as for a new upload. Re-reading and embedding take seconds; the slow part is
+  // the topics call anyway.
+  //
+  // Processing again replaces the chunks (new ids). Safe only while nothing points at them: cards
+  // and quizzes belong to topics, so a document without topics has none. That is the reason for
+  // the "no topics yet" rule, not just tidiness.
+  async findTopics(userId: string, id: string): Promise<DocumentDto> {
+    const row = await this.db.transaction(async (tx) => {
+      // FOR UPDATE: two clicks at once cannot both pass the checks; the second waits, then sees
+      // 'processing'.
+      const [doc] = await tx.select().from(documents).where(this.owned(userId, id)).for('update');
+      if (!doc) throw new DocumentNotFound();
+      if (doc.status === 'processing') throw new ConflictException('This document is still being processed.');
+      if (doc.status === 'failed') throw new ConflictException('This document could not be read, so it has no topics to find.');
+      if ((await tx.$count(topics, eq(topics.documentId, doc.id))) > 0) {
+        throw new ConflictException('This document already has topics.');
+      }
+      const [updated] = await tx.update(documents).set({ status: 'processing' }).where(eq(documents.id, doc.id)).returning();
+      return updated!;
+    });
+
+    try {
+      await queueAgain(this.ingestion, row.id);
+    } catch (err) {
+      // Redis is down: put the status back, or the document would say "processing" forever.
+      this.logger.error(`Could not queue document ${row.id} again: ${String(err)}`);
+      await this.db.update(documents).set({ status: 'ready' }).where(eq(documents.id, row.id));
+      throw new ServiceUnavailableException('Finding topics is not available right now. Try again in a minute.');
+    }
+    return toDocumentDto(row, 0);
   }
 
   // FR-7: deleting removes all derived data. The database does that with ON DELETE CASCADE

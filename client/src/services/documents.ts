@@ -45,3 +45,10 @@ export async function renameDocument(id: string, input: RenameDocumentInput): Pr
 export async function deleteDocument(id: string): Promise<void> {
   await api.delete(`/documents/${id}`);
 }
+
+// "Find topics" for a ready document that has none: queues its processing again (answers 202 with
+// the document, now 'processing').
+export async function findTopics(id: string): Promise<DocumentDto> {
+  const { data } = await api.post(`/documents/${id}/topics`);
+  return documentSchema.parse(data);
+}

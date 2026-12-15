@@ -78,6 +78,14 @@ export class DocumentsController {
     return this.documents.rename(user.id, docId, body.title);
   }
 
+  // "Find topics" for a ready document that has none (the language models were out when it was
+  // processed). 202 Accepted: the work is queued, not done; the list shows 'processing' until it is.
+  @Post(':id/topics')
+  @HttpCode(202)
+  findTopics(@CurrentUser() user: PublicUser, @Param('id', id) docId: string): Promise<DocumentDto> {
+    return this.documents.findTopics(user.id, docId);
+  }
+
   @Delete(':id')
   @HttpCode(204) // 204 No Content: done, nothing to send back
   remove(@CurrentUser() user: PublicUser, @Param('id', id) docId: string): Promise<void> {

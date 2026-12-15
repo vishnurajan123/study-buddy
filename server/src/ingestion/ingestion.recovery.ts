@@ -6,7 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/db.module.ts';
 import { documents } from '../db/schema.ts';
-import { INGESTION_QUEUE, type IngestionJob } from './ingestion.queue.ts';
+import { INGESTION_QUEUE, queueAgain, type IngestionJob } from './ingestion.queue.ts';
 
 // On start-up, queue every document still marked 'processing'.
 //
@@ -14,10 +14,7 @@ import { INGESTION_QUEUE, type IngestionJob } from './ingestion.queue.ts';
 // Redis lost its data, or the app stopped between saving the row and adding the job. Without this
 // it would say "Processing" forever.
 //
-// Safe to run every time: the job id is the document id, and BullMQ ignores add() for an id it
-// already has. That also means a *finished* job kept in Redis (removeOnComplete keeps the last 100)
-// would block the new one, so a finished or failed job is removed first. A waiting or running job
-// is left alone: the document is already on its way.
+// Safe to run every time: queueAgain() never makes a second job for the same document.
 //
 // INGESTION_RECOVERY=off turns the start-up run off. The e2e tests set it: they share the database
 // with the dev server, and a test app would otherwise process the real documents with its fake
@@ -44,11 +41,7 @@ export class IngestionRecovery implements OnApplicationBootstrap {
       .select({ id: documents.id })
       .from(documents)
       .where(and(eq(documents.status, 'processing'), userId ? eq(documents.userId, userId) : undefined));
-    for (const { id } of stuck) {
-      const old = await this.queue.getJob(id);
-      if (old && ((await old.isCompleted()) || (await old.isFailed()))) await old.remove();
-      await this.queue.add('process', { documentId: id }, { jobId: id });
-    }
+    for (const { id } of stuck) await queueAgain(this.queue, id);
     if (stuck.length) this.logger.log(`Queued ${stuck.length} document(s) still waiting to be processed`);
   }
 }
