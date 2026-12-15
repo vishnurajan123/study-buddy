@@ -91,7 +91,9 @@ describe('Chat (e2e)', () => {
     const chunks = chunksOf(res.text);
     expect(chunks[0]!.type).toBe('start');
     const sources = chatSourceSchema.array().parse(chunks.find((c) => c.type === 'data-sources')?.data);
-    expect(sources).toEqual([{ id: expect.any(String), documentId, documentTitle: 'Plant biology', pageStart: 1, pageEnd: 1 }]);
+    expect(sources).toEqual([
+      { id: expect.any(String), documentId, documentTitle: 'Plant biology', pageStart: 1, pageEnd: 1, text: expect.stringContaining('chloroplasts') },
+    ]);
     expect(answerText(chunks)).toBe('Your notes explain it on this page [p.1].');
     expect(chunks.at(-1)!.type).toBe('finish');
   });

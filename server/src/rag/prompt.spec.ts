@@ -1,4 +1,4 @@
-import { parseCitations } from 'core';
+import { claimBefore, parseCitations, sourceForCitation } from 'core';
 import { CHAT_INSTRUCTIONS, chatPrompt, isReferenceTopic, lastQuestion, pageTag, unsupportedPages } from './prompt.ts';
 import type { SearchHit } from './search.service.ts';
 
@@ -90,5 +90,42 @@ describe('unsupportedPages', () => {
     const sources = [hit('A', 3, 4, ''), hit('B', 10, 10, '')];
     expect(unsupportedPages([3, 4, 10], sources)).toEqual([]);
     expect(unsupportedPages([2, 4, 11], sources)).toEqual([2, 11]);
+  });
+});
+
+describe('claimBefore', () => {
+  const claimAt = (text: string, tag: string) => claimBefore(text, text.indexOf(tag));
+
+  it('is the sentence that ends at the tag, with the full stop before or after it', () => {
+    const text = 'Heat flows from hot to cold [p.3]. Engines need a cold sink. [p.4] Done.';
+    expect(claimAt(text, '[p.3]')).toBe('Heat flows from hot to cold');
+    expect(claimAt(text, '[p.4]')).toBe('Engines need a cold sink');
+  });
+
+  it('gives tags in a row the same claim, without the list number, and does not stop at "2.5"', () => {
+    const text = 'Intro.\n1. Efficiency is 2.5 times higher [p.4] [p.5]';
+    expect(claimAt(text, '[p.4]')).toBe('Efficiency is 2.5 times higher');
+    expect(claimAt(text, '[p.5]')).toBe('Efficiency is 2.5 times higher');
+  });
+});
+
+describe('sourceForCitation', () => {
+  const source = (id: string, pageStart: number, pageEnd: number, text: string) => ({ id, pageStart, pageEnd, text });
+  // From the Phase 4 checkpoint: three excerpts cover page 13; only one mentions Robert Hill.
+  const sources = [
+    source('a', 12, 13, 'Leaves exchange gases through stomata.'),
+    source('b', 13, 13, 'Robert Hill showed that isolated chloroplasts give off oxygen when illuminated.'),
+    source('c', 13, 14, 'Ruben and Kamen used isotopes of oxygen.'),
+  ];
+
+  it('picks the excerpt covering the page that shares the most words with the claim', () => {
+    expect(sourceForCitation(13, 'Robert Hill showed that isolated chloroplasts produce oxygen', sources)?.id).toBe('b');
+    expect(sourceForCitation(13, 'Samuel Ruben and Martin Kamen used radioactive isotopes', sources)?.id).toBe('c');
+  });
+
+  it('takes the only or the first covering excerpt, and nothing for an uncovered page', () => {
+    expect(sourceForCitation(12, 'Robert Hill', sources)?.id).toBe('a');
+    expect(sourceForCitation(13, 'nothing in common', sources)?.id).toBe('a');
+    expect(sourceForCitation(99, 'Robert Hill', sources)).toBeUndefined();
   });
 });

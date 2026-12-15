@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { parseCitations, type ChatSource } from 'core';
+import { claimBefore, parseCitations, sourceForCitation, type ChatSource } from 'core';
 import { Citation } from '@/components/ui/citation';
 
 // The text of an answer, laid out like the Figma "Answer card": paragraphs, and numbered points
@@ -52,15 +52,18 @@ function toBlocks(text: string): Block[] {
     });
 }
 
-// Splits a line around its page tags. A tag for a page none of the sources covers (the server
-// logs those, NFR-3) stays plain text: there is nothing to show for it.
+// Splits a line around its page tags. Each tag opens the excerpt its claim came from: of the
+// sources covering that page, the one that best matches the sentence before the tag (several can
+// cover one page). A tag for a page none of the sources covers (the server logs those, NFR-3)
+// stays plain text: there is nothing to show for it.
 function withCitations(line: string, sources: ChatSource[], activeSourceId: string | null, onCite: (s: ChatSource) => void) {
   const parts: ReactNode[] = [];
   let last = 0;
   for (const citation of parseCitations(line)) {
     parts.push(line.slice(last, citation.index));
+    const claim = claimBefore(line, citation.index);
     for (const page of citation.pages) {
-      const source = sources.find((s) => page >= s.pageStart && page <= s.pageEnd);
+      const source = sourceForCitation(page, claim, sources);
       parts.push(
         source ? (
           <Citation key={`${citation.index}-${page}`} page={page} active={source.id === activeSourceId} onClick={() => onCite(source)} />
@@ -80,9 +83,12 @@ function withCitations(line: string, sources: ChatSource[], activeSourceId: stri
 // The sources an answer actually cites (its tags), in the order of first citation.
 export function citedSources(text: string, sources: ChatSource[]): ChatSource[] {
   const cited: ChatSource[] = [];
-  for (const page of parseCitations(text).flatMap((c) => c.pages)) {
-    const source = sources.find((s) => page >= s.pageStart && page <= s.pageEnd);
-    if (source && !cited.includes(source)) cited.push(source);
+  for (const citation of parseCitations(text)) {
+    const claim = claimBefore(text, citation.index);
+    for (const page of citation.pages) {
+      const source = sourceForCitation(page, claim, sources);
+      if (source && !cited.includes(source)) cited.push(source);
+    }
   }
   return cited;
 }

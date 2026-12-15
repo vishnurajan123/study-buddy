@@ -190,7 +190,7 @@ export class ChatService {
 }
 
 function toChatSource(hit: SearchHit): ChatSource {
-  return { id: hit.id, documentId: hit.documentId, documentTitle: hit.documentTitle, pageStart: hit.pageStart, pageEnd: hit.pageEnd };
+  return { id: hit.id, documentId: hit.documentId, documentTitle: hit.documentTitle, pageStart: hit.pageStart, pageEnd: hit.pageEnd, text: hit.text };
 }
 
 function streamOf(chunks: Chunk[]): ReadableStream<Chunk> {

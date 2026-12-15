@@ -37,8 +37,9 @@ export const chatRequestSchema = z.object({
 export type ChatRequest = z.infer<typeof chatRequestSchema>;
 
 // Sent with every answer (as a `data-sources` part): the excerpts the answer was written from.
-// No text: the source panel loads it with GET /api/chunks/:id when a [p.N] tag is clicked.
-export const chatSourceSchema = chunkSourceSchema.omit({ text: true });
+// With their text: excerpts overlap and span pages, so several can cover a cited page, and the
+// chat page needs the text to tell which one a claim came from (sourceForCitation below).
+export const chatSourceSchema = chunkSourceSchema;
 export type ChatSource = z.infer<typeof chatSourceSchema>;
 
 // Sent instead of an answer (as a `data-not-in-notes` part) when the notes do not cover the
@@ -76,4 +77,44 @@ export function parseCitations(text: string): Citation[] {
     citations.push({ index: match.index, length: match[0].length, pages: [...pages] });
   }
   return citations;
+}
+
+// The claim a tag supports: the sentence (or list line) that ends at the tag. Tags right before it
+// belong to the same claim ("... sink [p.4] [p.5]"), and the claim's own full stop may come
+// before or after the tag ("... sink. [p.4]").
+export function claimBefore(text: string, index: number): string {
+  let before = text.slice(0, index).trimEnd();
+  for (let tag = TRAILING_TAG.exec(before); tag; tag = TRAILING_TAG.exec(before)) {
+    before = before.slice(0, tag.index).trimEnd();
+  }
+  before = before.replace(/[.!?;:]+$/, '');
+  // The sentence starts after the last line break or sentence end (a full stop followed by a space,
+  // so "2.5" and "e.g" in the middle of a word do not count).
+  const ends = [...before.matchAll(/[.!?](?=\s)/g)].map((m) => m.index);
+  const start = Math.max(before.lastIndexOf('\n'), ...ends) + 1;
+  return before.slice(start).trim();
+}
+const TRAILING_TAG = /[[\u3010]\s*pp?\.[^\]\u3011]{0,60}[\]\u3011]$/;
+
+// Which excerpt a tag opens. A page number alone can be ambiguous: excerpts overlap and span
+// pages, so "p.13" can be in three of an answer's excerpts (seen in the Phase 4 checkpoint). Of
+// those, the one sharing the most words with the claim; on a tie, the first (the best-ranked).
+// Words are compared by their first 6 letters, a cheap stand-in for stemming
+// ("generated" ~ "generation").
+export function sourceForCitation<T extends { pageStart: number; pageEnd: number; text: string }>(
+  page: number,
+  claim: string,
+  sources: T[],
+): T | undefined {
+  const covering = sources.filter((s) => page >= s.pageStart && page <= s.pageEnd);
+  if (covering.length < 2) return covering[0];
+  const words = [...new Set(claim.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])].map((w) => w.slice(0, 6));
+  let best = covering[0];
+  let bestScore = -1;
+  for (const source of covering) {
+    const text = source.text.toLowerCase();
+    const score = words.filter((w) => text.includes(w)).length;
+    if (score > bestScore) [best, bestScore] = [source, score];
+  }
+  return best;
 }

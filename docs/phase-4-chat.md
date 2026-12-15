@@ -8,7 +8,7 @@ It is built in five steps, each a separate commit (plan approved 2026-12-11):
 2. **Streaming `/api/chat`**: answer from the top 5 chunks, streamed word by word, with the "not in your notes" gate, "Explain like I'm new" and the citation check. *Done.*
 3. **Ask page**: `/ask` in the Figma theme, with `useChat`, citation tags and the source panel. *Done.*
 4. **Better search**: keyword search, Reciprocal Rank Fusion, a local reranker, follow-up questions rewritten. *Done.*
-5. **Checkpoint**: hit rate@5 at least 80%, refusals for questions the notes do not answer, every citation opens the right text.
+5. **Checkpoint**: hit rate@5 at least 80%, refusals for questions the notes do not answer, every citation opens the right text. *Passed 2026-12-15.*
 
 Decisions taken with the plan:
 
@@ -283,10 +283,10 @@ The transport is created once in `useState`, so a re-render does not build a new
 
 ### 3.3 From a [p.N] tag to the source text
 
-The server sends `data-sources` before the answer: the five excerpts it gave the model, each `{ id, documentTitle, pageStart, pageEnd }`. The model writes tags like `[p.4]`. So the browser needs to go from a page number back to an excerpt:
+The server sends `data-sources` before the answer: the five excerpts it gave the model, each `{ id, documentTitle, pageStart, pageEnd, text }`. The model writes tags like `[p.4]`. So the browser needs to go from a page number back to an excerpt:
 
 1. `parseCitations(text)` (core, the same function the server uses for its citation check) finds every tag, its position and its pages.
-2. For each page, the excerpt whose page range contains it. That excerpt's `id` is what the tag opens.
+2. For each page, the excerpt that covers it. When several do (excerpts overlap and span pages), the one whose text shares the most words with the claim before the tag (`claimBefore` + `sourceForCitation` in core; added in step 5, see 5.3). That excerpt's `id` is what the tag opens.
 3. A tag for a page no excerpt covers stays plain grey text: the server logs it as an unsupported citation (NFR-3), and there is nothing to show.
 
 The panel then loads `GET /api/chunks/:id` (step 1). It shows the excerpt as stored, with one change for reading: PDF text keeps the line breaks of the printed page, so `toParagraphs()` rejoins lines and starts a new paragraph only after a sentence end. The words are untouched.
@@ -484,3 +484,60 @@ The cost of better search: the first word comes ~1.2 s later than in step 2 (rer
 1. `bun run eval` in `server`: the four stages, the misses, the gate.
 2. In the app, ask a question, then "where does it happen?" and watch the API terminal: `Follow-up rewritten in ... ms: "..." -> "..."`.
 3. In psql: `select to_tsvector('english', 'Mitochondria produce most ATP');` and `select plainto_tsquery('english', 'Which organelles produced it?');`. Compare the stems.
+
+## Step 5: checkpoint (2026-12-15)
+
+The SRS checkpoint for Phase 4: hit rate@5 at least 80%; a question the notes do not answer gets a refusal; every citation opens the right source text. All three pass, after one fix (5.3).
+
+### 5.1 Hit rate@5: 93%
+
+`bun run eval`: 28 of 30 at @5, 27 of 30 at @1, MRR 0.91 (the same as step 4). The two misses (c2, c5) are paraphrased questions whose page does not reach the fused top 10, so the reranker never sees it. Reranking took 1.2 to 1.5 s per question.
+
+### 5.2 Refusals
+
+| Question | Who refuses | Seen |
+| --- | --- | --- |
+| Unrelated ("best recipe for chocolate cake") | the gate, no model call | eval 6/6; browser card with 3 topic pills |
+| Near miss ("Who discovered ATP?", the notes explain ATP but not its history) | the model: "Your notes don't cover this." | browser: the same card |
+| Answerable (30 eval questions) | nobody | gate refused 0/30 |
+
+### 5.3 Every citation opens the right text, and the bug it found
+
+A script asked 10 eval questions through the website's proxy, as a new user with the three eval PDFs, and for every [p.N] tag opened the excerpt the page opens (`GET /api/chunks/:id`).
+
+The first run found a real bug. For "How did scientists prove that the oxygen plants give off comes from water?", the model cited [p.13] for "Robert Hill showed that isolated chloroplasts produce oxygen...". Three of the answer's excerpts covered page 13 (pages 12-13, 13, and 13-14: excerpts overlap by 50 tokens and can span a page break), and the page opened the first one, which does not mention Hill. A page number alone cannot say which excerpt a claim came from.
+
+The fix (`core/src/chat.ts`):
+
+- `data-sources` now carries each excerpt's text (five excerpts, a few KB per answer).
+- `claimBefore(text, index)`: the sentence that ends at a tag, without the list number or the tags before it.
+- `sourceForCitation(page, claim, sources)`: of the excerpts covering the page, the one sharing the most words with the claim (words compared by their first 6 letters, a cheap stand-in for stemming); on a tie the best-ranked. With one covering excerpt, nothing changes.
+
+Both live in core, so the chat page and the check script use the same code; unit tests in `server/src/rag/prompt.spec.ts` use the Robert Hill case.
+
+The second run:
+
+| Check | Result |
+| --- | --- |
+| Tags that open an excerpt from the right document covering the cited page | 20/20 |
+| The panel shows exactly that excerpt's text | 20/20 |
+| Answers that cite the page the eval expects | 10/10 |
+| Tags whose excerpt supports the claim (read by hand) | 19/20 |
+
+The one unsupported tag: an answer cited "[p.1] [p.5]" for "Some bacteria ... use other electron donors, such as hydrogen sulfide". Page 1 says it; the page 5 excerpt only mentions "purple bacteria" in passing. The tag opens the right excerpt; the model over-cited. The server's citation check (NFR-3) only checks that cited pages were retrieved, so it cannot catch this. Checking that each excerpt supports its claim would need another model call per answer; noted for Phase 7 (quality), not done here.
+
+### 5.4 Browser test: 23/23
+
+Headless Edge, a new user with the Cellular respiration PDF, the real API, reranker and Groq through `proxy.ts`. The step 3 checks, plus:
+
+- a follow-up typed in the page ("Where in the cell does it happen?" after the glycolysis question) answered "Glycolysis occurs in the cytosol (cytoplasm)" with page tags;
+- the near miss "Who discovered ATP?" showed the "That isn't in your notes" card.
+
+First word 1.3 s after Enter on the first question (NFR-4: within 3 s).
+
+### 5.5 Known limits, carried forward
+
+- The gate only stops clearly unrelated questions; near misses rely on the prompt (4.5).
+- A model can over-cite (5.3).
+- Topics: the eval PDFs of 27 and 31 pages got no topics in this run (Gemini's 20 requests a day were used up, and Groq refuses prompts that large). Search and chat do not need topics; only the "not in your notes" suggestions do.
+- Groq's free tier allows about 3 questions a minute.

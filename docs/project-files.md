@@ -48,7 +48,7 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `core/src/index.ts` | The front door. Everything shared is re-exported here; always import from `'core'`, never from a file inside it |
 | `core/src/health.ts` | The first shared **Zod schema**, `healthResponseSchema` |
 | `core/src/auth.ts` | `registerSchema`, `loginSchema` (bodies of register/login; email trimmed + lowercased, password 8 to 128 chars), `publicUserSchema` (a user without the password hash), `authResponseSchema` (`accessToken`, `expiresIn`, `user`) |
-| `core/src/chat.ts` | Phase 4 (asking your notes): `chunkSourceSchema` (the text behind a citation), `chatRequestSchema` (body of `POST /api/chat`), `chatSourceSchema`, `notInNotesSchema`, `NOT_IN_NOTES_ANSWER`, `parseCitations()` (finds the [p.N] tags in an answer; used by server and client) |
+| `core/src/chat.ts` | Phase 4 (asking your notes): `chunkSourceSchema` (the text behind a citation), `chatRequestSchema` (body of `POST /api/chat`), `chatSourceSchema`, `notInNotesSchema`, `NOT_IN_NOTES_ANSWER`, `parseCitations()` (finds the [p.N] tags in an answer; used by server and client), `claimBefore()` + `sourceForCitation()` (which excerpt a tag opens when several cover the same page) |
 | `core/src/documents.ts` | Documents: limits (`DOCUMENT_MAX_BYTES` 20 MB, `PASTE_MAX_CHARS`), allowed extensions, `documentSchema` (a document as the API returns it), `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` |
 
 A Zod schema describes a data shape and can check data against it at runtime (you may know Zod from React Hook Form):
