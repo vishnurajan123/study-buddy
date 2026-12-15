@@ -10,14 +10,15 @@ type NavItem = {
   icon: string;
   href?: string; // no href = not built yet (the phase in `soon` adds it)
   soon?: string;
+  also?: string[]; // other paths that belong to this item, e.g. a topic page under Documents
 };
 
 const NAV: NavItem[] = [
   { label: 'Today', href: '/', icon: '/icons/home.svg' },
   { label: 'Ask your notes', href: '/ask', icon: '/icons/chat.svg' },
-  { label: 'Review', icon: '/icons/cards.svg', soon: 'Phase 5' },
-  { label: 'Quizzes', icon: '/icons/quiz.svg', soon: 'Phase 6' },
-  { label: 'Documents', href: '/documents', icon: '/icons/docs.svg' },
+  { label: 'Review', icon: '/icons/cards.svg', soon: 'Phase 6' },
+  { label: 'Quizzes', icon: '/icons/quiz.svg', soon: 'Phase 5' },
+  { label: 'Documents', href: '/documents', icon: '/icons/docs.svg', also: ['/topics/'] },
 ];
 
 
@@ -26,8 +27,15 @@ const ROW = 'flex h-10 shrink-0 items-center gap-3 rounded-md px-3 text-body whi
 export function SidebarNav() {
   // usePathname() is the current URL path, e.g. '/documents'. It needs the browser's router,
   // which is why this small part of the sidebar is a Client Component.
-  const pathname = usePathname();
+  //
+  // On a page with a route param (/topics/[id]) the path is unknown when the page is prerendered,
+  // so usePathname() suspends there. sidebar.tsx wraps this in <Suspense> with NavList as the
+  // fallback: the same links, none highlighted, until the path is known.
+  return <NavList pathname={usePathname()} />;
+}
 
+// The links themselves. pathname null = not known yet: nothing highlighted.
+export function NavList({ pathname }: { pathname: string | null }) {
   return (
     <nav aria-label="Main">
       <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
@@ -45,7 +53,7 @@ export function SidebarNav() {
             );
           }
 
-          const active = pathname === item.href;
+          const active = pathname !== null && (pathname === item.href || !!item.also?.some((p) => pathname.startsWith(p)));
           return (
             <li key={item.label}>
               <Link

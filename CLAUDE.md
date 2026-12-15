@@ -41,8 +41,9 @@ Phase 4 done (plan approved 2026-12-11, one commit per step; walkthrough `docs/p
 Phase 5 in progress (plan approved 2026-12-15, one commit per step; walkthrough `docs/phase-5-cards-quizzes.md`). Decisions: cards and quizzes from Groq first (Gemini, OpenRouter fallbacks); cards made on demand per topic; "Make flashcards from this" in chat left out; grade buttons are Phase 6.
 1. Reliable topics: DONE and verified (unit, e2e, real models, browser 6/6), committed. Topics prompt has a fixed 15,000-char budget (~5,000 tokens; measured ~3 chars/token), evenly spaced sample of 107 excerpts above that; Entropy/Photosynthesis now get 7/10 topics via Groq (were refused with 413). `POST /documents/:id/topics` (202) reruns processing for a ready document with no topics (409 otherwise, since rerunning replaces chunk ids); "Find topics" button in the Topics column.
 2. Schema: DONE and verified (unit, e2e), committed. Migration 0007: `cards`, `quizzes`, `questions`, `answers`, `topics.cards_status`; no `quizzes.topic_ids`/`score` (questions have `topic_id`; score counted from answers); `answers.question_id` unique; core `cards.ts`, `quizzes.ts`.
-3. Card generation + cards API: DONE and verified (unit, e2e, real-model dry run 9/9 supported), not committed yet. `src/cards/`: queue `cards` (job per topic, jobId = topic id, 1 attempt, concurrency 1), `CardGenerationService` (excerpt budget 12,000 chars, model `generate`, one retry on wrong shape, `cleanCards` drops bad cards), `CardsRecovery`, `CardsService` (ownership via topics -> documents; UPDATE/DELETE use an `inArray` subquery). Routes: `GET /topics/:id`, `POST /topics/:id/cards/generate` (202; 409 while generating or when AI cards exist), `GET /cards?topicId=`, `POST /cards`, `PATCH/DELETE /cards/:id`, `POST /cards/:id/report`. Known limit: an excerpt can span 2 pages; the model picks the page.
-4. Cards UI. 5. Quizzes. 6. Checkpoint (NFR-1 45/50, NFR-7).
+3. Card generation + cards API: DONE and verified (unit, e2e, real-model dry run 9/9 supported), committed. `src/cards/`: queue `cards` (job per topic, jobId = topic id, 1 attempt, concurrency 1), `CardGenerationService` (excerpt budget 12,000 chars, model `generate`, one retry on wrong shape, `cleanCards` drops bad cards), `CardsRecovery`, `CardsService` (ownership via topics -> documents; UPDATE/DELETE use an `inArray` subquery). Routes: `GET /topics/:id`, `POST /topics/:id/cards/generate` (202; 409 while generating or when AI cards exist), `GET /cards?topicId=`, `POST /cards`, `PATCH/DELETE /cards/:id`, `POST /cards/:id/report`. Known limit: an excerpt can span 2 pages; the model picks the page.
+4. Cards UI: DONE and verified (browser 25/25 with Groq, 375 px), committed. `/topics/[id]` (card list, Make cards with polling, add/edit/delete/report, source dialog) and `/topics/[id]/study` (flip card from the Figma review screen, Space/arrows, reported cards left out, deck fixed at start). Routes with params read `params` inside `<Suspense>`; `SidebarNav` (usePathname) is wrapped in Suspense with a static `NavList` fallback, else pages with params fail (cacheComponents). Topic names in the Documents topics dialog link to the topic page.
+5. Quizzes. 6. Checkpoint (NFR-1 45/50, NFR-7).
 - Open issue: Gemini free tier = 20 requests/day (`gemini-3.8-flash`) and often times out or answers 503; Groq answers as fallback.
 
 ## Structure
@@ -99,17 +100,17 @@ Deviations from the SRS: Bun instead of pnpm + Turborepo; oxlint instead of ESLi
 ### client (`client/src`)
 
 ```
-app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /ask, /documents)
-components/<page>/      UI, one folder per page (home/ = Today, ask/, documents/, login/, register/)
+app/                    route files only (page.tsx, layout.tsx, loading.tsx, ...); (auth)/ = login + register, (app)/ = logged-in pages with the sidebar (/ Today, /ask, /documents, /topics/[id], /topics/[id]/study)
+components/<page>/      UI, one folder per page (home/ = Today, ask/, documents/, topics/ = topic page + study mode, login/, register/)
 components/ui/          shared design-system pieces from Figma: Button (+ buttonClasses for Links; variants incl. danger), TextField, TextArea, PasswordField, FormAlert, Logo, CardStack, Dialog (native <dialog>), StatusBadge, MaskIcon, Citation (yellow [p.N] button)
 components/layout/      app shell: Sidebar (server) with SidebarNav + SidebarUser (client); PageContainer (padding + 1104px column; /ask does not use it, it is full height)
 components/providers/   app-wide wrappers (QueryProvider, used in app/layout.tsx)
-services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts, chat.ts (ChatMessage type, getChunk, readChatError)
+services/               every API call; api.ts = shared axios instance `api`, getErrorMessage(); auth.ts, documents.ts, chat.ts (ChatMessage type, getChunk, readChatError), cards.ts (getTopic + cards CRUD, generate, report)
 actions/                Server Actions ('use server'); auth.ts = login/register/logout (set/delete the session cookie)
-hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts (polls every 2 s while a document is processing), use-document.ts (one document + topics), use-chunk.ts (source text)
+hooks/queries/          useQuery hooks (reads), one per file: use-me.ts, use-documents.ts (polls every 2 s while a document is processing), use-document.ts (one document + topics), use-chunk.ts (source text), use-topic.ts (polls every 2 s while cards are generating), use-cards.ts
 hooks/use-ask-chat.ts   useChat() for /api/chat (streaming conversation, not a cached read; data parts checked with core schemas; 401 -> endSession())
-hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts, use-upload-document.ts, use-paste-notes.ts, use-rename-document.ts, use-delete-document.ts
-lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts, check-upload.ts
+hooks/mutations/        useMutation hooks (writes), one per file: use-login.ts, use-register.ts, use-logout.ts, use-upload-document.ts, use-paste-notes.ts, use-rename-document.ts, use-delete-document.ts, use-find-topics.ts, card hooks (use-generate/create/update/delete/report-card.ts, shared refresh-cards.ts)
+lib/                    setup that is not UI or API: config.ts (API_URL, SESSION_COOKIE), query-client.ts, next-path.ts, check-upload.ts, to-paragraphs.ts
 proxy.ts                page guard + forwards /api/* to NestJS with the cookie's token as Bearer
 public/icons/           SVGs downloaded from Figma
 ```
