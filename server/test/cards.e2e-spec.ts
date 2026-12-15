@@ -8,7 +8,7 @@ import type { App } from 'supertest/types.js';
 import { authResponseSchema, cardListSchema, cardSchema, documentDetailSchema, documentSchema, topicDetailSchema, type TopicDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
 import { chunks, documents, topics, users } from '../src/db/schema.ts';
-import { FAIL_CARDS_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
+import { FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
 // Flashcards (FR-15, FR-16): asking for a topic's cards, the queue worker making them with the fake
@@ -108,7 +108,7 @@ describe('Cards (e2e)', () => {
   });
 
   it('marks the topic failed when every model fails, and lets the student ask again', async () => {
-    const topic = await topicFrom(`Notes about diffusion. ${FAIL_CARDS_MARKER}`);
+    const topic = await topicFrom(`Notes about diffusion. ${FAIL_GENERATE_MARKER}`);
     await api().post(`/topics/${topic.id}/cards/generate`).expect(202);
     expect(await waitForCards(topic.id)).toMatchObject({ cardsStatus: 'failed', cardCount: 0 });
     await api().post(`/topics/${topic.id}/cards/generate`).expect(202); // failed is not final

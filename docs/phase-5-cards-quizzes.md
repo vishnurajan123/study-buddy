@@ -8,7 +8,7 @@ It is built in six steps, each a separate commit (plan approved 2026-12-15):
 2. **Schema**: tables `cards`, `quizzes`, `questions`, `answers`; shared Zod schemas in `core`. *Done.*
 3. **Card generation and the cards API** (FR-15, FR-16). *Done.*
 4. **Cards UI**: card list per topic (add, edit, delete, report) and a study mode that flips cards. *Done.*
-5. **Quizzes** (FR-17, FR-18): generate, answer one question at a time, instant grading with an explanation and the source page.
+5. **Quizzes** (FR-17, FR-18): generate, answer one question at a time, instant grading with an explanation and the source page. *Done.*
 6. **Checkpoint**: 45 of 50 sampled questions answerable from their cited page (NFR-1); malformed AI output never reaches the UI.
 
 Decisions taken with the plan:
@@ -306,3 +306,63 @@ Each card is rendered with `key={card.id}`. React then mounts a fresh `Flashcard
 
 - Typecheck, lint and production build pass; server unit tests 95/95.
 - Browser (headless Edge, a temporary user, the real API and Groq), 25/25: topic links from the Documents dialog; "Make cards" shows the panel and the cards appear without a reload (2 s for a 2-excerpt topic); every card has a page tag and the tag opens the excerpt; an empty card is refused with the schema message; add, edit, report (also checked in the database), delete; "Study" counts without the reported card; the study page starts on the question side with the answer side inert; Space turns, → moves and resets to the question; the end screen; no sideways scrolling at 375 px on either page. No console errors on either page.
+
+## Step 5: quizzes
+
+### 5.1 What you get
+
+- **`/quizzes`** (the sidebar's Quizzes link now works): choose a document, tick 1 to 5 of its topics (the ticks stay when you switch documents, so one quiz can mix documents), "Make quiz". Below it, your recent quizzes with their score or progress ("Continue" / "See results").
+- **`/quizzes/[id]`**, the Figma "05 Quiz" screen: one question at a time. Choosing an option grades it at once (FR-18): the right option turns green with a ✓, a wrong choice red with a ✗, then "Why it's …" with the explanation and the page tag, which opens the excerpt. The header shows "4 of 6 correct" and one dot per question (green, red, grey; the current one is longer); the dots jump to a question. At the end: the score, how each topic went, "Study this topic" for topics with a mistake.
+- **"Quiz me"** on a topic page: a quiz on that topic alone.
+- Answers are saved, so a reload continues where you were.
+
+Server: `src/quizzes/` (`generation.ts` + spec, `quizzes.service.ts`, `quizzes.controller.ts`, `quizzes.module.ts`). Routes: `POST /quizzes` (201, the new quiz), `GET /quizzes` (the 20 newest, with counts), `GET /quizzes/:id`, `POST /quizzes/:id/answers` (201, the grade). Client: `app/(app)/quizzes/`, `components/quizzes/`, `services/quizzes.ts`, `use-quiz(zes).ts`, `use-create-quiz.ts`, `use-submit-answer.ts`. The source dialog moved to `components/shared/source-dialog.tsx`, since cards and quizzes both use it.
+
+### 5.2 Made in the request, not in a queue
+
+Cards are made by a background job (step 3) because the student may leave the page. A quiz is different: the student is waiting on the screen for it, and Groq writes one in 2 to 7 s. So `POST /quizzes` calls the model and answers with the finished quiz. No status column, no polling: the quiz either exists with its questions, or the request failed and nothing was saved.
+
+One limit shaped this: **Next's proxy gives up on a forwarded request after 30 s** (`proxyTimeout`, default 30,000 ms in `next/dist/server/lib/router-utils/proxy-request.js`). Our `proxy.ts` forwards `/api/*` that way. So the service gives the model call one deadline of 25 s for both tries (`AbortSignal.timeout(QUIZ_TIMEOUT_MS)`, passed as `abortSignal`). After that the student gets a clear 503 ("Could not make a quiz right now. Try again in a minute.") instead of a dropped connection. Measured: with Groq's minute budget used up, the third quiz in a row answered 503 at 25.0 s.
+
+### 5.3 The answer stays on the server until you answer
+
+`GET /quizzes/:id` sends each question **without** `correctIndex` and `explanation` (`quizQuestionSchema` has no such fields; `answer` is null). The browser test checks the raw response text for them. `POST /quizzes/:id/answers` first saves your choice, then returns the grade. `answers.question_id` is unique, and the insert uses `ON CONFLICT DO NOTHING`: a second answer (another tab, a double click) inserts nothing and gets 409 "This question has already been answered."
+
+In the client, `useSubmitAnswer` writes the grade straight into the cached quiz (`setQueryData`), so the colours change without fetching the quiz again. `useCreateQuiz` does the same with the new quiz before navigating to it, so the quiz page has nothing to load. (In React Native terms: like updating your store with the server's reply instead of reloading the screen.)
+
+### 5.4 Checking every question (NFR-7)
+
+`cleanQuestions` (generation.ts) drops a question when:
+
+| Rule | Why |
+| --- | --- |
+| it names an excerpt that was not in the prompt, or a page outside that excerpt | the page tag must open text that holds the answer |
+| an MCQ does not have exactly 4 different, non-empty options, or has "all / none of the above" | a broken or ambiguous question |
+| a true/false is not exactly True and False (any case or order; stored as `["True", "False"]`) | the UI relies on the order |
+| the answer index points at no option | it would grade every choice wrong |
+| empty or over-long text, a repeat, more than asked for | |
+
+Then the MCQ options are **shuffled** (Fisher-Yates). Models tend to put the right answer in the same place, usually first, and a student soon learns to pick that position without reading. After shuffling, the position means nothing. The unit test checks the index still points at the right text.
+
+Each chosen topic gets an equal share of the 12,000-character excerpt budget, so one big topic cannot push the others out. The model is asked for up to 10 questions, 3 per excerpt, at least 4.
+
+### 5.5 Measured with the real model, and what changed because of it
+
+The first dry run (Groq, reasoning effort `low`, 9 questions from 2 topics) read beside the excerpts: 7 sound, 2 defective. One asked for an estimate the notes give as "29 to 30" and offered both 29 and 30. The other asked for a "net" figure the notes never give, and its explanation argued with itself ("…net of two, but the question asks for…, which is four").
+
+Two prompt rules were added (one right option; no range overlap; no "net"/"total" the excerpt does not give). Still with `low`, the "net" question came back. So the `generate` model (cards and quizzes) now runs gpt-oss with **reasoning effort `medium`** (`llm.models.ts`); chat stays on `low`, where someone waits for the first word. With `medium`, a rerun on the same document (a fresh upload, so its topics were grouped again) gave 8 of 8 sound questions, and a later run turned a range into non-overlapping range options ("27-29", "30-32", ...).
+
+The cost: 7 s instead of 2 s, and about 3,000 tokens out instead of 1,100. With about 5,000 to 6,000 tokens per quiz, Groq's free 8,000 tokens a minute allow **about one quiz a minute**. That is acceptable for a study tool. Step 6 measures quality properly (NFR-1: 45 of 50).
+
+The last fix: explanations said "The excerpt states…"; the student never sees "excerpts". The prompt now asks for "Your notes say…".
+
+### 5.6 Tests
+
+- Unit (`src/quizzes/generation.spec.ts`, 21 tests): fair excerpt shares per topic, the order of excerpts, question count, prompt format, every drop rule, true/false normalised, shuffling keeps the right answer.
+- e2e (`test/quizzes.e2e-spec.ts`) with the fake `generate` model, which answers 2 good questions per excerpt plus one of each kind of bad one:
+  - only the good questions are saved, each with a page inside its excerpt; the response has no answers in it;
+  - grading: right and wrong, the reveal, once only (409), options that do not exist (400), a reload shows the answered ones, the list counts from the answers;
+  - a wrong shape is asked for once more; a wrong shape twice, or every provider failing, is 503 with nothing saved;
+  - bad requests (no topics, a repeat, 6 topics) are 400; another user gets 404 everywhere.
+- The fake's failure marker is now `FAIL-GENERATE` (was `FAIL-CARDS`): it fails cards and quizzes alike.
+- Browser (headless Edge, a temporary user, the real API and Groq), 23/23: topic choice (5 at most), the quiz opens in 5.4 s, no answers in what the browser can read, focus on the question, instant grading, the page tag, 10 answers saved, the score screen matches the database, a reload keeps it, the list, no sideways scrolling at 375 px, "Quiz me" from a topic page, no console errors.

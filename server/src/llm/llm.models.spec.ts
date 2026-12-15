@@ -33,6 +33,8 @@ describe('buildModels', () => {
     expect(result.generate!.model).toBe(result.groq!.model);
     expect(result.generate!.fallback).toEqual(['gemini', 'openrouter']);
     expect(result.groq!.providerOptions).toEqual({ groq: { reasoningEffort: 'low' } });
+    expect(result.chat!.providerOptions).toEqual({ groq: { reasoningEffort: 'low' } });
+    expect(result.generate!.providerOptions).toEqual({ groq: { reasoningEffort: 'medium' } });
   });
 
   it('skips a provider without a key, or OpenRouter without a model name', () => {

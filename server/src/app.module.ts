@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
 import { CardsModule } from './cards/cards.module.ts';
+import { QuizzesModule } from './quizzes/quizzes.module.ts';
 import { DocumentsModule } from './documents/documents.module.ts';
 import { QueueModule } from './queue/queue.module.ts';
 import { LlmModule } from './llm/llm.module.ts';
@@ -39,6 +40,7 @@ import { UsersModule } from './users/users.module.ts';
     DocumentsModule, // also brings in IngestionModule (the queue and its worker)
     RagModule, // search over the user's chunks, the source text of citations (Phase 4)
     CardsModule, // flashcards: the API, the "cards" queue and its worker (Phase 5)
+    QuizzesModule, // quizzes: made in the request, graded one answer at a time (Phase 5)
   ],
   controllers: [AppController],
   providers: [

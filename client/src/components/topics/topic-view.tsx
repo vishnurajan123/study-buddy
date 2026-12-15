@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TopicDetailDto } from 'core';
 import { Button, buttonClasses } from '@/components/ui/button';
 import { FormAlert } from '@/components/ui/form-alert';
+import { useCreateQuiz } from '@/hooks/mutations/use-create-quiz';
 import { useGenerateCards } from '@/hooks/mutations/use-generate-cards';
 import { useCards } from '@/hooks/queries/use-cards';
 import { useTopic } from '@/hooks/queries/use-topic';
@@ -13,7 +14,7 @@ import { CARDS_QUERY_KEY } from '@/hooks/queries/use-cards';
 import { getErrorMessage } from '@/services/api';
 import { CardFormDialog, type CardFormTarget } from './card-form-dialog';
 import { CardList } from './card-list';
-import { CardSourceDialog } from './card-source-dialog';
+import { SourceDialog } from '@/components/shared/source-dialog';
 
 // /topics/[id]: one topic and its flashcards (FR-15, FR-16). The cards are made on demand: the
 // student clicks "Make cards", a background job writes them, and this page polls the topic until
@@ -24,6 +25,7 @@ export function TopicView({ topicId }: { topicId: string }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<CardFormTarget>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const quiz = useCreateQuiz(); // "Quiz me": a quiz on this topic alone, then straight to it
 
   // The job finished while we watched: the cards list was fetched before it existed, so fetch again.
   const status = topic.data?.cardsStatus;
@@ -55,6 +57,9 @@ export function TopicView({ topicId }: { topicId: string }) {
           <p className="text-caption text-ink-tertiary">{topicMeta(topic.data)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => quiz.mutate([topicId])} disabled={quiz.isPending}>
+            {quiz.isPending ? 'Making a quiz…' : 'Quiz me'}
+          </Button>
           {list.length > 0 && (
             <Button variant="secondary" onClick={() => setForm({ kind: 'add' })}>
               Add a card
@@ -74,11 +79,12 @@ export function TopicView({ topicId }: { topicId: string }) {
         canGenerate && <MakeCards topicId={topicId} topic={topic.data} failed={status === 'failed'} primary={studyable === 0} onAdd={() => setForm({ kind: 'add' })} />
       )}
 
+      {quiz.isError && <FormAlert>{getErrorMessage(quiz.error)}</FormAlert>}
       {cards.isError && <FormAlert>{getErrorMessage(cards.error)}</FormAlert>}
       {list.length > 0 && <CardList topicId={topicId} cards={list} onEdit={setForm} onShowSource={setSourceId} />}
 
       <CardFormDialog topicId={topicId} target={form} onClose={() => setForm(null)} />
-      <CardSourceDialog chunkId={sourceId} onClose={() => setSourceId(null)} />
+      <SourceDialog chunkId={sourceId} onClose={() => setSourceId(null)} />
     </>
   );
 }

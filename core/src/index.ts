@@ -69,6 +69,9 @@ export {
 } from './documents.ts';
 export { healthResponseSchema, type HealthResponse } from './health.ts';
 export {
+  QUESTION_EXPLANATION_MAX_CHARS,
+  QUESTION_OPTION_MAX_CHARS,
+  QUESTION_PROMPT_MAX_CHARS,
   QUIZ_QUESTION_COUNT,
   QUIZ_TOPICS_MAX,
   answerResultSchema,
@@ -77,8 +80,10 @@ export {
   questionTypeSchema,
   quizGenerationSchema,
   quizIdSchema,
+  quizListSchema,
   quizQuestionSchema,
   quizSchema,
+  quizSummarySchema,
   submitAnswerSchema,
   type AnswerResult,
   type CreateQuizInput,
@@ -87,6 +92,7 @@ export {
   type QuizDto,
   type QuizGeneration,
   type QuizQuestionDto,
+  type QuizSummaryDto,
   type SubmitAnswerInput,
 } from './quizzes.ts';
 export {

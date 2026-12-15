@@ -1,0 +1,113 @@
+import type { QuizGeneration } from 'core';
+import { cleanQuestions, pickQuizExcerpts, questionCount, quizPrompt, type ExcerptForQuiz, type QuizTopic } from './generation.ts';
+
+const topic = (id: string): QuizTopic => ({ id, name: `Topic ${id}`, summary: `About ${id}.`, documentTitle: 'notes.pdf' });
+const excerpt = (id: string, topicId: string, pageStart: number, pageEnd = pageStart, length = 100): ExcerptForQuiz => ({
+  id,
+  topicId,
+  text: 'x'.repeat(length),
+  pageStart,
+  pageEnd,
+});
+type Q = QuizGeneration['questions'][number];
+const mcq = (over: Partial<Q> = {}): Q => ({
+  type: 'mcq',
+  prompt: 'What does glycolysis make?',
+  options: ['Pyruvate', 'Glucose', 'Oxygen', 'Starch'],
+  correctIndex: 0,
+  explanation: 'Glycolysis splits glucose into pyruvate.',
+  excerpt: 1,
+  page: 3,
+  difficulty: 'easy',
+  ...over,
+});
+const tf = (over: Partial<Q> = {}): Q => mcq({ type: 'true_false', prompt: 'Glycolysis needs oxygen.', options: ['True', 'False'], correctIndex: 1, ...over });
+const clean = (questions: Q[], excerpts = [excerpt('c1', 't1', 3, 4)], max = 10, random = () => 0.5) =>
+  cleanQuestions({ questions }, excerpts, max, random);
+
+describe('pickQuizExcerpts', () => {
+  it('gives every topic an equal share of the budget, so a big topic cannot crowd out a small one', () => {
+    const big = Array.from({ length: 40 }, (_, i) => excerpt(`b${i}`, 'big', i + 1, i + 1, 1000));
+    const small = [excerpt('s1', 'small', 50, 50, 1000), excerpt('s2', 'small', 51, 51, 1000)];
+    const picked = pickQuizExcerpts([topic('big'), topic('small')], [...big, ...small], 12_000);
+    expect(picked.filter((e) => e.topicId === 'small')).toHaveLength(2);
+    expect(picked.filter((e) => e.topicId === 'big').length).toBeLessThanOrEqual(6);
+    expect(picked.reduce((n, e) => n + e.text.length, 0)).toBeLessThanOrEqual(12_000);
+  });
+
+  it('returns the excerpts topic by topic, in the order of the chosen topics', () => {
+    const picked = pickQuizExcerpts([topic('t2'), topic('t1')], [excerpt('a', 't1', 1), excerpt('b', 't2', 2), excerpt('c', 't1', 3)]);
+    expect(picked.map((e) => e.id)).toEqual(['b', 'a', 'c']);
+  });
+});
+
+describe('questionCount', () => {
+  it('asks 3 per excerpt, at least 4 and at most 10', () => {
+    expect(questionCount(1)).toBe(4);
+    expect(questionCount(2)).toBe(6);
+    expect(questionCount(9)).toBe(10);
+  });
+});
+
+describe('quizPrompt', () => {
+  it('starts with the topic names and numbers the excerpts across topics', () => {
+    const prompt = quizPrompt([topic('t1'), topic('t2')], [excerpt('a', 't1', 1), excerpt('b', 't2', 2, 3)]);
+    expect(prompt.startsWith('Quiz topics: "Topic t1", "Topic t2"')).toBe(true);
+    expect(prompt).toContain('[Excerpt 1] (page 1)');
+    expect(prompt).toContain('[Excerpt 2] (pages 2-3)');
+    expect(prompt.indexOf('## Topic 1')).toBeLessThan(prompt.indexOf('[Excerpt 1]'));
+    expect(prompt.indexOf('## Topic 2')).toBeLessThan(prompt.indexOf('[Excerpt 2]'));
+  });
+});
+
+describe('cleanQuestions (NFR-7)', () => {
+  it('keeps a good MCQ, with its excerpt, page and topic, and the right answer still pointing at the right text', () => {
+    const { questions, dropped } = clean([mcq()]);
+    expect(dropped).toEqual({});
+    expect(questions).toHaveLength(1);
+    const q = questions[0]!;
+    expect(q).toMatchObject({ topicId: 't1', chunkId: 'c1', sourcePage: 3, type: 'mcq' });
+    expect(q.options[q.correctIndex]).toBe('Pyruvate');
+    expect([...q.options].sort()).toEqual(['Glucose', 'Oxygen', 'Pyruvate', 'Starch']);
+  });
+
+  it('shuffles MCQ options, so the right answer is not always where the model put it', () => {
+    const positions = new Set<number>();
+    for (const r of [0, 0.3, 0.6, 0.99]) positions.add(clean([mcq()], undefined, 10, () => r).questions[0]!.correctIndex);
+    expect(positions.size).toBeGreaterThan(1);
+  });
+
+  it('stores true/false as ["True", "False"] whatever the case or order the model used', () => {
+    const { questions } = clean([tf({ options: ['false', 'TRUE'], correctIndex: 1 }), tf({ prompt: 'Other.', options: ['False', 'True'], correctIndex: 0 })]);
+    expect(questions.map((q) => [q.options, q.correctIndex])).toEqual([
+      [['True', 'False'], 0],
+      [['True', 'False'], 1],
+    ]);
+  });
+
+  it.each<[string, Q, string]>([
+    ['an excerpt that was not in the prompt', mcq({ excerpt: 2 }), 'no such excerpt'],
+    ['a page outside the excerpt', mcq({ page: 9 }), 'page not in excerpt'],
+    ['an empty question', mcq({ prompt: '  ' }), 'empty text'],
+    ['an empty explanation', mcq({ explanation: '' }), 'empty text'],
+    ['an over-long question', mcq({ prompt: 'x'.repeat(501) }), 'too long'],
+    ['an over-long option', mcq({ options: ['a', 'b', 'c', 'x'.repeat(201)] }), 'too long'],
+    ['an MCQ with 3 options', mcq({ options: ['a', 'b', 'c'] }), 'bad options'],
+    ['an MCQ with a repeated option', mcq({ options: ['a', 'A', 'b', 'c'] }), 'bad options'],
+    ['an MCQ with an empty option', mcq({ options: ['a', ' ', 'b', 'c'] }), 'bad options'],
+    ['"all of the above"', mcq({ options: ['a', 'b', 'c', 'All of the above'] }), 'bad options'],
+    ['a true/false with other options', tf({ options: ['Yes', 'No'] }), 'bad options'],
+    ['an answer index out of range', mcq({ correctIndex: 4 }), 'bad answer index'],
+    ['a negative answer index', mcq({ correctIndex: -1 }), 'bad answer index'],
+  ])('drops %s', (_, question, reason) => {
+    const { questions, dropped } = clean([question]);
+    expect(questions).toEqual([]);
+    expect(dropped).toEqual({ [reason]: 1 });
+  });
+
+  it('drops repeats and anything over the limit, and removes page tags', () => {
+    const { questions, dropped } = clean([mcq({ prompt: 'What does glycolysis make? [p.3]' }), mcq({ prompt: 'what does glycolysis MAKE?' }), tf(), tf({ prompt: 'Third.' })], undefined, 2);
+    expect(questions.map((q) => q.prompt)).toEqual(['What does glycolysis make?', 'Glycolysis needs oxygen.']);
+    expect(dropped).toEqual({ duplicate: 1, 'over the limit': 1 });
+  });
+});

@@ -10,7 +10,7 @@ import { useCards } from '@/hooks/queries/use-cards';
 import { useTopic } from '@/hooks/queries/use-topic';
 import { getErrorMessage } from '@/services/api';
 import { CardFormDialog, type CardFormTarget } from './card-form-dialog';
-import { CardSourceDialog } from './card-source-dialog';
+import { SourceDialog } from '@/components/shared/source-dialog';
 import { Flashcard } from './flashcard';
 
 // /topics/[id]/study: go through a topic's cards one at a time, question first (FR-15). Layout from
@@ -147,7 +147,7 @@ function Session({ topicId, topicName, documentTitle, cards }: SessionProps) {
       )}
 
       <CardFormDialog topicId={topicId} target={form} onClose={() => setForm(null)} />
-      <CardSourceDialog chunkId={sourceId} onClose={() => setSourceId(null)} />
+      <SourceDialog chunkId={sourceId} onClose={() => setSourceId(null)} />
     </div>
   );
 }

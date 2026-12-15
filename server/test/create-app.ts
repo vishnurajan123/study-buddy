@@ -74,27 +74,51 @@ function fakeChat(call: FakeModelCall) {
   return { text: `${simple}Your notes explain it on this page [p.${page}].`, chunkDelay: 1 };
 }
 
-// Markers for the fake `generate` model (cards; quizzes in step 5), put in a document's text:
-export const FAIL_CARDS_MARKER = 'FAIL-CARDS'; // every provider fails
+// Markers for the fake `generate` model (cards and quizzes), put in a document's text:
+export const FAIL_GENERATE_MARKER = 'FAIL-GENERATE'; // every provider fails
 export const MALFORMED_ONCE_MARKER = 'MALFORMED-ONCE'; // a wrong shape first, a good answer when asked again
 export const MALFORMED_ALWAYS_MARKER = 'MALFORMED-ALWAYS'; // a wrong shape every time
 
-// Prompts already answered with a wrong shape. Per process: both tries of one job run in the same
-// worker, so this sees them both even though another test file's app may run the job.
+// Prompts already answered with a wrong shape. Per process: both tries of one job (or one quiz
+// request) run in the same process, so this sees them both even though another test file's app
+// may run a card job.
 const malformedOnce = new Set<string>();
 
 // Answers like a model making cards: for each excerpt one good card (on its first page), plus a
 // card citing page 999 and a repeat of the first, so every run exercises the cleaning step.
+// Quiz prompts (they start with "Quiz topics:") get fakeQuiz.
 function fakeGenerate(call: FakeModelCall) {
   const prompt = call.lastUserMessage ?? '';
-  if (prompt.includes(FAIL_CARDS_MARKER)) return new Error('fake provider is down');
-  const wrongShape = { object: { cards: [{ question: 'not the schema' }] } };
+  if (prompt.includes(FAIL_GENERATE_MARKER)) return new Error('fake provider is down');
+  const quiz = prompt.startsWith('Quiz topics:');
+  const wrongShape = { object: quiz ? { questions: [{ question: 'not the schema' }] } : { cards: [{ question: 'not the schema' }] } };
   if (prompt.includes(MALFORMED_ALWAYS_MARKER)) return wrongShape;
   if (prompt.includes(MALFORMED_ONCE_MARKER) && !malformedOnce.has(prompt)) {
     malformedOnce.add(prompt);
     return wrongShape;
   }
   const excerpts = [...prompt.matchAll(/^\[Excerpt (\d+)\] \(pages? (\d+)/gm)].map((m) => ({ n: Number(m[1]), page: Number(m[2]) }));
+  if (quiz) return fakeQuiz(excerpts);
   const good = excerpts.map(({ n, page }) => ({ front: `What does excerpt ${n} say?`, back: `What is on page ${page}.`, excerpt: n, page }));
   return { object: { cards: [...good, { front: 'Bad page?', back: 'No.', excerpt: 1, page: 999 }, good[0]!] } };
+}
+
+// Answers like a model making a quiz: per excerpt one good MCQ (right answer "Right <n>", given
+// first) and one good true/false; then one of each way a question can be wrong. Only the good ones
+// may reach the API (NFR-7).
+function fakeQuiz(excerpts: { n: number; page: number }[]) {
+  const base = { explanation: 'The notes say so.', difficulty: 'easy' as const };
+  const good = excerpts.flatMap(({ n, page }) => [
+    { ...base, type: 'mcq' as const, prompt: `Which is right about excerpt ${n}?`, options: [`Right ${n}`, `Wrong ${n}a`, `Wrong ${n}b`, `Wrong ${n}c`], correctIndex: 0, excerpt: n, page },
+    { ...base, type: 'true_false' as const, prompt: `Excerpt ${n} is true.`, options: ['true', 'false'], correctIndex: 0, excerpt: n, page },
+  ]);
+  const bad = [
+    { ...base, type: 'mcq' as const, prompt: 'Three options?', options: ['A', 'B', 'C'], correctIndex: 0, excerpt: 1, page: excerpts[0]!.page },
+    { ...base, type: 'mcq' as const, prompt: 'Answer out of range?', options: ['A', 'B', 'C', 'D'], correctIndex: 7, excerpt: 1, page: excerpts[0]!.page },
+    { ...base, type: 'mcq' as const, prompt: 'Wrong page?', options: ['A', 'B', 'C', 'D'], correctIndex: 1, excerpt: 1, page: 999 },
+    { ...base, type: 'true_false' as const, prompt: 'Yes or no?', options: ['Yes', 'No'], correctIndex: 0, excerpt: 1, page: excerpts[0]!.page },
+    { ...base, type: 'mcq' as const, prompt: 'No such excerpt?', options: ['A', 'B', 'C', 'D'], correctIndex: 0, excerpt: 99, page: 1 },
+    good[0]!, // a repeat
+  ];
+  return { object: { questions: [...good, ...bad] } };
 }

@@ -7,10 +7,10 @@ import { useChunk } from '@/hooks/queries/use-chunk';
 import { getErrorMessage } from '@/services/api';
 import { toParagraphs } from '@/lib/to-paragraphs';
 
-// The excerpt a card was made from, opened from its p.N tag (FR-10, like the chat's source panel).
-// A dialog rather than a side panel: a card is small, and the text is the only thing to look at.
+// The excerpt behind a p.N tag on a card or a quiz question (FR-10, like the chat's source panel).
+// A dialog rather than a side panel: the text is the only thing to look at.
 // chunkId null = closed.
-export function CardSourceDialog({ chunkId, onClose }: { chunkId: string | null; onClose: () => void }) {
+export function SourceDialog({ chunkId, onClose }: { chunkId: string | null; onClose: () => void }) {
   const chunk = useChunk(chunkId);
   const title = chunk.data
     ? `${chunk.data.documentTitle}, ${chunk.data.pageStart === chunk.data.pageEnd ? `page ${chunk.data.pageStart}` : `pages ${chunk.data.pageStart}-${chunk.data.pageEnd}`}`

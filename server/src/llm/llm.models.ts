@@ -33,6 +33,7 @@ const GEMINI_PROVIDER_OPTIONS = { google: { thinkingConfig: { thinkingLevel: 'lo
 // gpt-oss (Groq's default here) always reasons before it answers; the reasoning is time before the
 // first word of a chat answer. 'low' keeps it short. (Other Groq models ignore the option.)
 const GROQ_PROVIDER_OPTIONS = { groq: { reasoningEffort: 'low' } };
+const GROQ_GENERATE_PROVIDER_OPTIONS = { groq: { reasoningEffort: 'medium' } };
 
 export function buildModels(config: ConfigService): Record<string, AiModelDefinition> {
   const key = (name: string) => config.get<string>(name)?.trim() || undefined;
@@ -67,7 +68,11 @@ export function buildModels(config: ConfigService): Record<string, AiModelDefini
   models.chat = withFallback(models, groqFirst);
   // `generate`: cards and quizzes, Groq first too. Gemini's free tier allows 20 requests a day;
   // one document's cards alone could use them up. Its own name so the order can change on its own.
+  // gpt-oss reasons 'medium' here, not 'low': nobody watches these words appear, and in the
+  // step 5 quiz dry run 'low' wrote questions with two right options or a "net" figure the notes
+  // never gave. (Only Groq's own options change; a fallback keeps its own.)
   models.generate = withFallback(models, groqFirst);
+  if (groqFirst[0] === 'groq') models.generate.providerOptions = GROQ_GENERATE_PROVIDER_OPTIONS;
   return models;
 }
 

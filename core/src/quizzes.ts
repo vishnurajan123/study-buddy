@@ -7,8 +7,12 @@ import { z } from 'zod';
 // correctIndex and explanation, and the answer endpoint returns them only after the choice is
 // saved. Otherwise anyone could read the answers in the browser's network tab.
 
-export const QUIZ_QUESTION_COUNT = 10;
+export const QUIZ_QUESTION_COUNT = 10; // the most a quiz asks; small topics get fewer
 export const QUIZ_TOPICS_MAX = 5;
+// Longest texts the server keeps from the model (longer = that question is dropped).
+export const QUESTION_PROMPT_MAX_CHARS = 500;
+export const QUESTION_OPTION_MAX_CHARS = 200;
+export const QUESTION_EXPLANATION_MAX_CHARS = 1000;
 
 export const questionTypeSchema = z.enum(['mcq', 'true_false']);
 export type QuestionType = z.infer<typeof questionTypeSchema>;
@@ -87,3 +91,15 @@ export const quizSchema = z.object({
   questions: z.array(quizQuestionSchema),
 });
 export type QuizDto = z.infer<typeof quizSchema>;
+
+// GET /quizzes: the student's recent quizzes, to finish one or see its score.
+export const quizSummarySchema = z.object({
+  id: z.uuid(),
+  createdAt: z.string(),
+  topicNames: z.array(z.string()),
+  questionCount: z.number().int(),
+  answeredCount: z.number().int(),
+  correctCount: z.number().int(),
+});
+export type QuizSummaryDto = z.infer<typeof quizSummarySchema>;
+export const quizListSchema = z.array(quizSummarySchema);
