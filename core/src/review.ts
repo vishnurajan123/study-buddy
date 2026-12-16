@@ -24,7 +24,33 @@ export const timeZoneSchema = z.string().refine((name) => {
   } catch {
     return false;
   }
-}, 'Unknown time zone');
+}, 'Unknown time zone').transform((name) => TIME_ZONE_RENAMES[name] ?? name);
+
+// Chromium browsers (Chrome, Edge) report some zones by their CLDR names, older than the current
+// IANA names: India is "Asia/Calcutta", not "Asia/Kolkata". Postgres (Debian's time zone data) only
+// knows the current names, so the schema renames them. The list was made on 2026-12-16 by comparing
+// Intl.supportedValuesOf('timeZone') in Node 24 (the same engine as Chrome) with Postgres's
+// pg_timezone_names: these are all 18 names that differ.
+export const TIME_ZONE_RENAMES: Readonly<Record<string, string>> = {
+  'Africa/Asmera': 'Africa/Asmara',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Catamarca': 'America/Argentina/Catamarca',
+  'America/Cordoba': 'America/Argentina/Cordoba',
+  'America/Godthab': 'America/Nuuk',
+  'America/Indianapolis': 'America/Indiana/Indianapolis',
+  'America/Jujuy': 'America/Argentina/Jujuy',
+  'America/Louisville': 'America/Kentucky/Louisville',
+  'America/Mendoza': 'America/Argentina/Mendoza',
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Ponape': 'Pacific/Pohnpei',
+  'Pacific/Truk': 'Pacific/Chuuk',
+};
 
 // GET /review/queue?tz=Asia/Kolkata (UTC when left out)
 export const reviewQueueQuerySchema = z.object({ tz: timeZoneSchema.default('UTC') });

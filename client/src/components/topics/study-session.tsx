@@ -11,12 +11,12 @@ import { useTopic } from '@/hooks/queries/use-topic';
 import { getErrorMessage } from '@/services/api';
 import { CardFormDialog, type CardFormTarget } from './card-form-dialog';
 import { SourceDialog } from '@/components/shared/source-dialog';
-import { Flashcard } from './flashcard';
+import { Flashcard, QueuedCard } from './flashcard';
 
 // /topics/[id]/study: go through a topic's cards one at a time, question first (FR-15). Layout from
 // the Figma "Review session" screen: progress on top, the card on a stack, a key hint below.
-// Grading how well you remembered (Forgot, Hard, Good, Easy) is spaced review, Phase 6; here you
-// only turn cards and move between them.
+// Grading how well you remembered (Forgot, Hard, Good, Easy) happens on /review, which plans when
+// each card comes back; here you only turn cards and move between them, and nothing is recorded.
 export function StudySession({ topicId }: { topicId: string }) {
   const topic = useTopic(topicId);
   const cards = useCards(topicId);
@@ -99,13 +99,18 @@ function Session({ topicId, topicName, documentTitle, cards }: SessionProps) {
         <section className="flex flex-col items-center gap-4 rounded-[14px] bg-card px-6 py-16 text-center shadow-[0_18px_44px_#1a1f3b1a,0_2px_4px_#1a1f3b0f]">
           <h2 className="font-heading text-h2">That was all {live.length} cards</h2>
           <p className="max-w-[440px] text-body text-ink-secondary">
-            Going through them again tomorrow helps more than twice today. Spaced review, which plans that for you, comes next.
+            Going through them again tomorrow helps more than twice today. Review plans that for you: it brings each card back just before you would forget it.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
             <Link href={`/topics/${topicId}`} className={buttonClasses('secondary')}>
               Back to the topic
             </Link>
-            <Button onClick={() => go(0)}>Study again</Button>
+            <Button variant="secondary" onClick={() => go(0)}>
+              Study again
+            </Button>
+            <Link href="/review" className={buttonClasses('primary')}>
+              Go to Review
+            </Link>
           </div>
         </section>
       ) : (
@@ -150,8 +155,4 @@ function Session({ topicId, topicName, documentTitle, cards }: SessionProps) {
       <SourceDialog chunkId={sourceId} onClose={() => setSourceId(null)} />
     </div>
   );
-}
-
-function QueuedCard({ className }: { className: string }) {
-  return <div aria-hidden className={`absolute inset-0 rounded-[14px] bg-card shadow-[0_18px_44px_#1a1f3b1a,0_2px_4px_#1a1f3b0f] ${className}`} />;
 }

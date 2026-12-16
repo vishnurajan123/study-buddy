@@ -53,6 +53,10 @@ describe('Dashboard (e2e)', () => {
     expect(west.today).toBe(localToday('Pacific/Pago_Pago'));
     expect(east.today).not.toBe(west.today); // 25 hours apart: never the same date
     await api().get('/dashboard?tz=Not/AZone').expect(400);
+    // Chrome and Edge call India "Asia/Calcutta" (CLDR); Postgres only knows "Asia/Kolkata".
+    expect((await dashboard('Asia/Calcutta')).today).toBe((await dashboard('Asia/Kolkata')).today);
+    // Intl accepts "US/Eastern", Postgres (Debian's tzdata without tzdata-legacy) does not: 400, not 500.
+    await api().get('/dashboard?tz=US/Eastern').expect(400);
     await request(app.getHttpServer()).get('/api/dashboard').expect(401);
   });
 

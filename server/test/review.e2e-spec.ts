@@ -162,6 +162,8 @@ describe('Review (e2e)', () => {
     const { cardIds } = await topicWithCards(1);
     for (const bad of [6, -1, 2.5, 'good']) await api().post(`/review/${cardIds[0]}`, { grade: bad }).expect(400);
     await api().get('/review/queue?tz=Mars/Olympus').expect(400);
+    await api().get('/review/queue?tz=US/Eastern').expect(400); // Intl knows it, Postgres does not
+    await queue('Asia/Calcutta'); // the name Chrome sends for India: renamed to Asia/Kolkata, 200
     await api(tokens[1]).post(`/review/${cardIds[0]}`, { grade: 4 }).expect(404);
     await api().post(`/review/${randomUUID()}`, { grade: 4 }).expect(404);
     await api().post('/review/not-a-uuid', { grade: 4 }).expect(400);

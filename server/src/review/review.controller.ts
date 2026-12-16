@@ -10,16 +10,21 @@ import {
   type ReviewResultDto,
   type SubmitReviewInput,
 } from 'core';
+import { TimeZones } from '../common/time-zones.ts';
 import { ReviewService } from './review.service.ts';
 
 // /api/review (FR-19 to FR-21). Every route needs a token.
 @Controller('review')
 export class ReviewController {
-  constructor(private readonly review: ReviewService) {}
+  constructor(
+    private readonly review: ReviewService,
+    private readonly timeZones: TimeZones,
+  ) {}
 
   // GET /api/review/queue?tz=Asia/Kolkata : today's cards. The time zone decides where today ends.
   @Get('queue')
-  queue(@CurrentUser() user: PublicUser, @Query({ schema: reviewQueueQuerySchema }) query: ReviewQueueQuery): Promise<ReviewQueueDto> {
+  async queue(@CurrentUser() user: PublicUser, @Query({ schema: reviewQueueQuerySchema }) query: ReviewQueueQuery): Promise<ReviewQueueDto> {
+    await this.timeZones.check(query.tz);
     return this.review.queue(user.id, query.tz);
   }
 

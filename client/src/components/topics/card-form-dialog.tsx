@@ -16,17 +16,32 @@ import { getErrorMessage } from '@/services/api';
 // message here is the message the server would send.
 const sidesSchema = createCardSchema.pick({ front: true, back: true });
 
-export type CardFormTarget = { kind: 'add' } | { kind: 'edit'; card: CardDto } | null; // null = closed
+// The fields the form needs from the card being edited (a review card fits too).
+type EditableCard = Pick<CardDto, 'id' | 'front' | 'back' | 'reported'>;
+export type CardFormTarget = { kind: 'add' } | { kind: 'edit'; card: EditableCard } | null; // null = closed
 
-export function CardFormDialog({ topicId, target, onClose }: { topicId: string; target: CardFormTarget; onClose: () => void }) {
+type CardFormDialogProps = {
+  topicId: string;
+  target: CardFormTarget;
+  onClose: () => void;
+  onSaved?: (card: CardDto) => void; // the saved card, for screens that show a copy of it (review)
+};
+
+export function CardFormDialog({ topicId, target, onClose, onSaved }: CardFormDialogProps) {
+  const done = (card: CardDto) => {
+    onSaved?.(card);
+    onClose();
+  };
   return (
     <Dialog open={target !== null} onClose={onClose} title={target?.kind === 'edit' ? 'Edit card' : 'Add a card'}>
-      {target && <CardForm topicId={topicId} card={target.kind === 'edit' ? target.card : null} onDone={onClose} />}
+      {target && <CardForm topicId={topicId} card={target.kind === 'edit' ? target.card : null} onSaved={done} onCancel={onClose} />}
     </Dialog>
   );
 }
 
-function CardForm({ topicId, card, onDone }: { topicId: string; card: CardDto | null; onDone: () => void }) {
+type CardFormProps = { topicId: string; card: EditableCard | null; onSaved: (card: CardDto) => void; onCancel: () => void };
+
+function CardForm({ topicId, card, onSaved, onCancel }: CardFormProps) {
   const create = useCreateCard(topicId);
   const update = useUpdateCard(topicId);
   const save = card ? update : create;
@@ -41,7 +56,7 @@ function CardForm({ topicId, card, onDone }: { topicId: string; card: CardDto | 
       method="post"
       noValidate
       onSubmit={handleSubmit((sides) =>
-        card ? update.mutate({ id: card.id, ...sides }, { onSuccess: onDone }) : create.mutate(sides, { onSuccess: onDone }),
+        card ? update.mutate({ id: card.id, ...sides }, { onSuccess: onSaved }) : create.mutate(sides, { onSuccess: onSaved }),
       )}
       className="flex flex-col gap-5"
     >
@@ -52,7 +67,7 @@ function CardForm({ topicId, card, onDone }: { topicId: string; card: CardDto | 
       <TextArea label="Question" rows={2} error={errors.front?.message} {...register('front')} />
       <TextArea label="Answer" rows={4} error={errors.back?.message} {...register('back')} />
       <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={onDone}>
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" disabled={save.isPending}>

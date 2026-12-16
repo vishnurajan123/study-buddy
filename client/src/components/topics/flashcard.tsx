@@ -13,8 +13,11 @@ import { MaskIcon } from '@/components/ui/mask-icon';
 // face), the back face is turned 180° in advance, and backface-hidden hides whichever face points
 // away. Flipping turns the whole card 180° around its vertical axis. `inert` takes the hidden face
 // out of the keyboard order and away from screen readers, so only the visible side can be used.
+// Only the fields the card shows: a topic's card (CardDto) and a review card (ReviewCardDto) both fit.
+export type FlashcardContent = Pick<CardDto, 'front' | 'back' | 'chunkId' | 'sourcePage' | 'reported'>;
+
 type FlashcardProps = {
-  card: CardDto;
+  card: FlashcardContent;
   topicName: string;
   documentTitle: string;
   flipped: boolean;
@@ -141,4 +144,9 @@ function FooterButton({ onClick, icon, className, disabled, children }: FooterBu
       {children}
     </button>
   );
+}
+
+// Figma "Queued card": a card still ahead, peeking out behind the current one.
+export function QueuedCard({ className }: { className: string }) {
+  return <div aria-hidden className={`absolute inset-0 rounded-[14px] bg-card shadow-[0_18px_44px_#1a1f3b1a,0_2px_4px_#1a1f3b0f] ${className}`} />;
 }

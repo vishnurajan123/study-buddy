@@ -16,7 +16,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { label: 'Today', href: '/', icon: '/icons/home.svg' },
   { label: 'Ask your notes', href: '/ask', icon: '/icons/chat.svg' },
-  { label: 'Review', icon: '/icons/cards.svg', soon: 'Phase 6' },
+  { label: 'Review', href: '/review', icon: '/icons/cards.svg' },
   { label: 'Quizzes', href: '/quizzes', icon: '/icons/quiz.svg', also: ['/quizzes/'] },
   { label: 'Documents', href: '/documents', icon: '/icons/docs.svg', also: ['/topics/'] },
 ];

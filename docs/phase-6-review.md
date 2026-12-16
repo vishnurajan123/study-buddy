@@ -230,3 +230,53 @@ Measured (2026-12-16):
 - Unit (`days.spec.ts`, 5): date arithmetic across months, a leap day and a summer-time day; the last n days; streaks with today done, today not yet, a missed day, none.
 - e2e (`test/dashboard.e2e-spec.ts`, 4): an empty dashboard; `today` in UTC+14 and UTC-11 (always different dates) and a 400 for an unknown zone, 401 without a token; over three simulated days: new -> due counts, streak 1, then 1 (not yet today), 2, then 0 after a missed day, activity per day, mastery per topic; a practice quiz listed until all its questions are answered, and quiz answers counted as activity.
 - One more race, in the practice test this time: the test called `PracticeService.make()` directly while a queued job for the same topic might run in parallel, and both made a quiz (3 instead of 2). In the app only the queue calls `make()`, and BullMQ never runs two jobs with the same id (the topic id) at once, so the test now waits for the job before calling it. The suite passed 3 runs in a row (74 tests).
+
+## Step 5: the review page
+
+### 5.1 What you get
+
+`/review` (sidebar: Review) goes through today's queue one card at a time, laid out like the Figma "Review session" screen:
+
+- Progress on top ("Card 3 of 7"), the card's topic, and why it is here: **Due** (SM-2 planned it for today), **New** (never reviewed), **Extra practice** (its topic is weak).
+- The same lined index card as study mode (`components/topics/flashcard.tsx`), with the source tag, Edit and Report.
+- Four grade buttons below: Forgot, Hard, Good, Easy. They stay disabled until the answer shows: grading a card you have not checked would teach SM-2 the wrong thing.
+- Keys: Space shows the answer, 1 to 4 grade it. The keys are positions on the keyboard; the SM-2 grade each button sends is `REVIEW_GRADES` in core (1, 3, 4, 5), so the screen and the API cannot disagree about what "Hard" means.
+- Phones (375 px): a 2 x 2 grid without the key chips, as in Figma "06 Review session (mobile)".
+
+When the round ends, a summary: answers per button, each topic's mastery after the round, and the weak topics (a practice quiz is made for each in the background, at most one a day; step 3).
+
+### 5.2 A round works from a fixed deck
+
+`ReviewSession` reads the queue once and hands the cards to a `Round`, which copies them into state (`useState(initial)`). Grading a card does not refetch the queue (`refetchType: 'none'` in `use-submit-review.ts` only marks it old), and a refetch that does happen (window focus, an edit) does not touch the deck. Otherwise the card you are looking at could jump away mid-answer.
+
+When the round ends, the summary reads the queue again (mounting a new `useReviewQueue()` on a query marked old fetches it). Answering cards can change the queue: a topic that turned weak adds extra cards. If there are some, the summary offers "Review N more cards", which starts a new `Round` with `key={round}`: a new key is a new component, so all of its state starts over (in RN, the same trick resets a screen).
+
+One bug found while writing it: the empty-queue message was first decided by `ReviewSession` from the latest data. The re-read at the end of a round often returns 0 cards, which swapped the summary for "Nothing to review". Now only the first read decides loading/error, and `Round` decides "nothing to review" from its own deck.
+
+### 5.3 Reused, made a little wider
+
+- `Flashcard` takes `FlashcardContent` (the five fields it shows) instead of a whole `CardDto`: a review card (`ReviewCardDto`) has a different shape but the same fields.
+- `CardFormDialog` takes the fields it edits and an `onSaved(card)` callback. The review session keeps a small map of edits made during the round, so an edit shows on the card at once. (The form's Cancel button had been calling the same callback as Save; it now has its own, which TypeScript caught when `onSaved` started to expect a card.)
+- `refreshCards` (after any card change) also marks the review queue old: a new card joins it, a reported or deleted one leaves it.
+- Reporting a card during review skips it (no grade) and it stays out of review until fixed.
+
+### 5.4 The time zone bug the browser found
+
+The first browser run showed "Internal server error". Edge sends the browser's time zone as **`Asia/Calcutta`**, not `Asia/Kolkata`. Both are names for India, but they come from two naming lists:
+
+- **IANA** (the tz database) renamed it Kolkata in 2008 and keeps the old name only as an alias.
+- **CLDR** (Unicode's locale data, which Chrome and Edge use for `Intl`) still calls it Calcutta.
+
+`Intl` accepts both, so `timeZoneSchema` let it through. Postgres reads the tz database that Debian ships, and since 2024 Debian puts the old aliases in a separate package (`tzdata-legacy`) that our Postgres image does not have. So the SQL failed. The step 2 tests never sent a Chromium name.
+
+Comparing `Intl.supportedValuesOf('timeZone')` in Node (Chrome's engine, V8) with `pg_timezone_names` gave exactly 18 such names; Bun (Safari's engine) uses none. The fix has two parts:
+
+1. `TIME_ZONE_RENAMES` in `core/src/review.ts`: the 18 renames, applied by `timeZoneSchema` (`.transform`). `Asia/Calcutta` arrives as `Asia/Kolkata`.
+2. `TimeZones.check(tz)` (`server/src/common/time-zones.ts`), called by the review and dashboard controllers: any other name Postgres does not know (for example `US/Eastern`, which Intl still accepts) is a 400 `Unknown time zone`, not a 500. It reads `pg_timezone_names` once (the view reads ~600 files) and keeps the list.
+
+Lesson: when two systems check the same value, check it against the one that will use it. e2e tests now send `Asia/Calcutta` (200) and `US/Eastern` (400) to both endpoints.
+
+### 5.5 Tests
+
+- e2e: 74 pass (the time zone cases added to `review.e2e-spec.ts` and `dashboard.e2e-spec.ts`); unit 152.
+- Browser (headless Edge, real API, no model calls), 22/22: an empty user sees "Nothing to review" and the Review link is current; 7 cards, the due one first and tagged Due; buttons disabled and key 1 ignored before the answer shows; 375 px: 2 x 2 grid, no key chips, nothing wider than the screen; an edit shows at once; Space/1/4/click all grade; a reported card is skipped; summary counts 4/1/0/1, Glycolysis weak; "Review 1 more card" brings the extra card (tagged Extra practice); then "Done for today". In the database: grades 1,1,1,1,3,4,5, 7 card states, the report and the edit saved, mastery Glycolysis 0.3841 after 5 answers and Osmosis 0.755 after 2; a reload shows nothing left today.
