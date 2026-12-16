@@ -57,6 +57,13 @@
       "when": 1797319935637,
       "tag": "0007_cards_quizzes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797402677923,
+      "tag": "0008_chunk_page_breaks",
+      "breakpoints": true
     }
   ]
 }

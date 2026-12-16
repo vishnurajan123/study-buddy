@@ -1,4 +1,5 @@
-import { assignChunks, cleanGrouping, excerptsToShow, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
+import {
+  LANGUAGE_REMINDER, assignChunks, cleanGrouping, excerptsToShow, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
 
 const topic = (name: string, excerpts: number[], summary = `About ${name}.`) => ({ name, summary, excerpts });
 
@@ -25,6 +26,7 @@ describe('topicPrompt', () => {
     expect(second.startsWith('[2] (p. 2-3) word word')).toBe(true);
     expect(second.length).toBeLessThan(420); // shortened to about 400 characters
     expect(second.endsWith('…')).toBe(true);
+    expect(prompt.endsWith(LANGUAGE_REMINDER)).toBe(true); // last, after the excerpts
   });
 
   // The 27-page PDF that Groq refused had 82 chunks: 33,618 characters at 400 per preview.
@@ -32,7 +34,7 @@ describe('topicPrompt', () => {
     const chunk = (i: number) => ({ text: `excerpt ${i} ${'word '.repeat(300)}`, pageStart: i, pageEnd: i + 1 });
     for (const count of [82, 107, 300, 2000]) {
       const { prompt } = topicPrompt('Long', Array.from({ length: count }, (_, i) => chunk(i)));
-      expect(prompt.length).toBeLessThanOrEqual(15_100); // the budget plus the title line
+      expect(prompt.length).toBeLessThanOrEqual(15_200); // the budget plus the title and language lines
     }
   });
 });

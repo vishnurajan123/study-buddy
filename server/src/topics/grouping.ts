@@ -45,6 +45,11 @@ export function excerptsToShow(chunkCount: number): number[] {
 
 // "[3] (p. 4-5) The Krebs cycle ..." for every shown chunk, each preview as long as the budget
 // allows. The model sees the excerpts numbered 1, 2, 3...; `shown` maps those numbers back to chunks.
+// Repeated at the end of the prompt, after the excerpts: on 2026-12-15 Groq named the topics of an
+// English PDF in German although the instructions asked for "the language of the excerpts" (models
+// follow a rule placed after the content more reliably; Phase 4 found the same for answer style).
+export const LANGUAGE_REMINDER = 'Write every name, summary, question and answer in the same language as the excerpts above.';
+
 export function topicPrompt(title: string, chunks: ChunkForTopics[]): { prompt: string; shown: number[] } {
   const shown = excerptsToShow(chunks.length);
   const perChunk = Math.max(
@@ -56,7 +61,7 @@ export function topicPrompt(title: string, chunks: ChunkForTopics[]): { prompt: 
     const pages = c.pageStart === c.pageEnd ? `p. ${c.pageStart}` : `p. ${c.pageStart}-${c.pageEnd}`;
     return `[${k + 1}] (${pages}) ${preview(c.text, perChunk)}`;
   });
-  return { prompt: `Document: "${title}"\n\nExcerpts:\n${lines.join('\n')}`, shown };
+  return { prompt: `Document: "${title}"\n\nExcerpts:\n${lines.join('\n')}\n\n${LANGUAGE_REMINDER}`, shown };
 }
 
 function preview(text: string, max: number): string {

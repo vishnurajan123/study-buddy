@@ -1,11 +1,13 @@
+import { LANGUAGE_REMINDER } from '../topics/grouping.ts';
+import { locate } from '../generation/locate-quote.ts';
 import { CARD_BACK_MAX_CHARS, CARD_FRONT_MAX_CHARS, type CardGeneration } from 'core';
 
 // The pure parts of making flashcards for one topic (FR-15, SRS 8.3): which excerpts the model
 // reads, the prompt, and checking every card it answers. No network, so all unit-tested.
 
-export type ExcerptForCards = { id: string; text: string; pageStart: number; pageEnd: number };
+export type ExcerptForCards = { id: string; text: string; pageStart: number; pageEnd: number; pageBreaks: number[] };
 export type CleanCard = { chunkId: string; front: string; back: string; sourcePage: number };
-export type DropReason = 'no such excerpt' | 'page not in excerpt' | 'empty side' | 'too long' | 'duplicate' | 'over the limit';
+export type DropReason = 'no such excerpt' | 'quote not in excerpt' | 'page not in excerpt' | 'empty side' | 'too long' | 'duplicate' | 'over the limit';
 
 // Unlike topics, cards need the full text: an answer can only be checked against what the model
 // read. Budget for Groq's free tier (8,000 tokens a minute, about 3 characters a token, measured in
@@ -43,14 +45,14 @@ export function cardInstructions(count: number): string {
     'The back answers it in 1 to 3 short sentences, using only what the excerpt says. No outside knowledge.',
     'Skip reference lists, citations, author names of sources, URLs, and figure captions: they are not study material.',
     'No two cards may ask the same thing.',
-    "For each card give the number of the excerpt it comes from and the page where its answer is written, within that excerpt's pages.",
+    "For each card give the number of the excerpt it comes from, the page where its answer is written, within that excerpt's pages, and a quote: 5 to 25 words copied exactly from the excerpt, the words that hold the answer.",
     'Write in the language of the excerpts.',
   ].join(' ');
 }
 
 export function cardPrompt(topic: { name: string; summary: string }, documentTitle: string, excerpts: ExcerptForCards[]): string {
   const blocks = excerpts.map((e, i) => `[Excerpt ${i + 1}] (${pageLabel(e)})\n${e.text.trim()}`);
-  return `Topic: "${topic.name}": ${topic.summary}\nDocument: "${documentTitle}"\n\n${blocks.join('\n\n')}`;
+  return `Topic: "${topic.name}": ${topic.summary}\nDocument: "${documentTitle}"\n\n${blocks.join('\n\n')}\n\n${LANGUAGE_REMINDER}`;
 }
 
 function pageLabel(e: { pageStart: number; pageEnd: number }): string {
@@ -58,22 +60,31 @@ function pageLabel(e: { pageStart: number; pageEnd: number }): string {
 }
 
 // NFR-7: nothing the model makes reaches the student unchecked. Every card must name an excerpt
-// that was in the prompt, a page inside that excerpt, and have two non-empty sides within the
-// limits. Bad cards are dropped one by one (and counted, for the log); the good ones are kept.
+// that was in the prompt, quote that excerpt, and have two non-empty sides within the limits. Its
+// page comes from where the quote sits (locate-quote.ts), not from the model. Bad cards are
+// dropped one by one (and counted, for the log); the good ones are kept. `corrected` counts the
+// pages the model got wrong.
 export function cleanCards(
   answer: CardGeneration,
   excerpts: ExcerptForCards[],
   max: number,
-): { cards: CleanCard[]; dropped: Partial<Record<DropReason, number>> } {
+): { cards: CleanCard[]; dropped: Partial<Record<DropReason, number>>; corrected: number; unquoted: string[] } {
   const cards: CleanCard[] = [];
   const dropped: Partial<Record<DropReason, number>> = {};
   const seen = new Set<string>();
   const drop = (reason: DropReason) => (dropped[reason] = (dropped[reason] ?? 0) + 1);
+  let corrected = 0;
+  const unquoted: string[] = [];
 
   for (const card of answer.cards) {
     const excerpt = Number.isInteger(card.excerpt) ? excerpts[card.excerpt - 1] : undefined; // numbered from 1
     if (!excerpt) { drop('no such excerpt'); continue; }
-    if (!(card.page >= excerpt.pageStart && card.page <= excerpt.pageEnd)) { drop('page not in excerpt'); continue; }
+    const located = locate(excerpt, card.quote, card.page);
+    if ('drop' in located) {
+      drop(located.drop);
+      if (located.drop === 'quote not in excerpt') unquoted.push(card.quote); // logged, to see why quotes miss
+      continue;
+    }
     const front = tidy(card.front);
     const back = tidy(card.back);
     if (!front || !back) { drop('empty side'); continue; }
@@ -82,9 +93,10 @@ export function cleanCards(
     if (seen.has(key)) { drop('duplicate'); continue; }
     if (cards.length >= max) { drop('over the limit'); continue; }
     seen.add(key);
-    cards.push({ chunkId: excerpt.id, front, back, sourcePage: card.page });
+    if (located.page !== card.page) corrected++;
+    cards.push({ chunkId: excerpt.id, front, back, sourcePage: located.page });
   }
-  return { cards, dropped };
+  return { cards, dropped, corrected, unquoted };
 }
 
 // Models copy habits from chat: page tags like [p.4] or 【p.4】 inside a card. The card shows its

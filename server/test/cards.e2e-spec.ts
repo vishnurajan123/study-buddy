@@ -8,7 +8,7 @@ import type { App } from 'supertest/types.js';
 import { authResponseSchema, cardListSchema, cardSchema, documentDetailSchema, documentSchema, topicDetailSchema, type TopicDetailDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
 import { chunks, documents, topics, users } from '../src/db/schema.ts';
-import { FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
+import { BROKEN_JSON_MARKER, FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
 // Flashcards (FR-15, FR-16): asking for a topic's cards, the queue worker making them with the fake
@@ -79,7 +79,7 @@ describe('Cards (e2e)', () => {
 
     const list = cardListSchema.parse((await api().get(`/cards?topicId=${topic.id}`).expect(200)).body);
     const excerpts = await db.select().from(chunks).where(eq(chunks.topicId, topic.id));
-    // The fake answered one good card per excerpt, one with page 999 and a repeat: only the good ones are kept.
+    // The fake answered one good card per excerpt, one quoting words not in the notes (cited as page 999) and a repeat: only the good ones are kept.
     expect(list).toHaveLength(excerpts.length);
     expect(done.cardCount).toBe(list.length);
     for (const card of list) {
@@ -118,12 +118,16 @@ describe('Cards (e2e)', () => {
   it('asks once more when the answer has the wrong shape, and never saves a malformed answer (NFR-7)', async () => {
     const once = await topicFrom(`Notes about enzymes. ${MALFORMED_ONCE_MARKER}`);
     const always = await topicFrom(`Notes about proteins. ${MALFORMED_ALWAYS_MARKER}`);
+    const broken = await topicFrom(`Notes about lipids. ${BROKEN_JSON_MARKER}`);
     await api().post(`/topics/${once.id}/cards/generate`).expect(202);
     await api().post(`/topics/${always.id}/cards/generate`).expect(202);
+    await api().post(`/topics/${broken.id}/cards/generate`).expect(202);
     // Wrong first, right the second time: the retry saved the job.
     expect((await waitForCards(once.id)).cardsStatus).toBe('ready');
     // Wrong both times: failed, and nothing saved.
     expect(await waitForCards(always.id)).toMatchObject({ cardsStatus: 'failed', cardCount: 0 });
+    // Not JSON at all (an answer cut off mid-way): the same, failed with nothing saved.
+    expect(await waitForCards(broken.id)).toMatchObject({ cardsStatus: 'failed', cardCount: 0 });
   });
 
   it('lets the student add, edit, report and delete cards (FR-16)', async () => {

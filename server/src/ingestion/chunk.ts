@@ -17,7 +17,8 @@ export const CHUNK_TOKENS = 480; // + the 2 special tokens the model adds = 482,
 export const OVERLAP_TOKENS = 50;
 
 export type PageText = { page: number; text: string };
-export type ChunkDraft = { position: number; pageStart: number; pageEnd: number; text: string };
+// pageBreaks: offsets in `text` where each next page starts (see chunks.page_breaks in schema.ts).
+export type ChunkDraft = { position: number; pageStart: number; pageEnd: number; text: string; pageBreaks: number[] };
 export type ChunkOptions = {
   countTokens: (word: string) => number; // tokens in one word (no special tokens)
   maxTokens?: number;
@@ -49,15 +50,7 @@ export function chunkPages(pages: PageText[], options: ChunkOptions): ChunkDraft
     if (end < words.length) end = endAtSentence(words, start, end);
 
     const slice = words.slice(start, end);
-    chunks.push({
-      position: chunks.length,
-      pageStart: slice[0]!.page,
-      pageEnd: slice.at(-1)!.page,
-      text: slice
-        .map((w) => w.text)
-        .join('')
-        .trim(),
-    });
+    chunks.push({ position: chunks.length, pageStart: slice[0]!.page, pageEnd: slice.at(-1)!.page, ...joinWords(slice) });
     if (end >= words.length) break;
 
     // Next chunk: step back over the last words until they hold about overlapTokens.
@@ -68,6 +61,20 @@ export function chunkPages(pages: PageText[], options: ChunkOptions): ChunkDraft
     start = next;
   }
   return chunks;
+}
+
+// The chunk's text, and where each next page starts in it: one offset per page step, so a jump
+// from page 3 to page 5 (page 4 had no text) records the same offset twice.
+function joinWords(slice: Word[]): { text: string; pageBreaks: number[] } {
+  let text = '';
+  const pageBreaks: number[] = [];
+  for (const [i, w] of slice.entries()) {
+    const step = i === 0 ? 0 : w.page - slice[i - 1]!.page;
+    for (let k = 0; k < step; k++) pageBreaks.push(text.length);
+    text += w.text;
+  }
+  // Only the end is trimmed: a word never starts with a space, so the offsets stay right.
+  return { text: text.trimEnd(), pageBreaks };
 }
 
 // Prefer to end a chunk after a full stop, looking back at most a quarter of the chunk's words.

@@ -8,7 +8,7 @@ import type { App } from 'supertest/types.js';
 import { answerResultSchema, authResponseSchema, documentDetailSchema, documentSchema, quizListSchema, quizSchema, type TopicDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
 import { chunks, documents, questions, users } from '../src/db/schema.ts';
-import { FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
+import { BROKEN_JSON_MARKER, FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
 // Quizzes (FR-17, FR-18): made in the request with the fake `generate` model (create-app.ts), every
@@ -135,12 +135,12 @@ describe('Quizzes (e2e)', () => {
     });
   });
 
-  it('asks again once after a wrong shape, and answers 503 with nothing saved when the model fails', async () => {
+  it('asks again once after a wrong shape; a wrong shape twice, broken JSON or a failed model is 503 with nothing saved (NFR-7)', async () => {
     const before = await db.$count(questions);
     const once = await topicsFrom(`Diffusion spreads particles evenly. ${MALFORMED_ONCE_MARKER}`);
     await api().post('/quizzes', { topicIds: [once.topics[0]!.id] }).expect(201);
 
-    for (const marker of [MALFORMED_ALWAYS_MARKER, FAIL_GENERATE_MARKER]) {
+    for (const marker of [MALFORMED_ALWAYS_MARKER, BROKEN_JSON_MARKER, FAIL_GENERATE_MARKER]) {
       const { topics } = await topicsFrom(`Active transport uses ATP. ${marker}`);
       const quizzesBefore = quizListSchema.parse((await api().get('/quizzes')).body).length;
       const res = await api().post('/quizzes', { topicIds: [topics[0]!.id] }).expect(503);

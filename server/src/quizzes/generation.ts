@@ -8,13 +8,15 @@ import {
   type QuizGeneration,
 } from 'core';
 import { CARD_PROMPT_BUDGET_CHARS, pickExcerpts } from '../cards/generation.ts';
+import { locate } from '../generation/locate-quote.ts';
+import { LANGUAGE_REMINDER } from '../topics/grouping.ts';
 
 // The pure parts of making a quiz (FR-17, SRS 8.3): which excerpts the model reads, the prompt, and
 // checking every question it answers. No network, so all unit-tested. Same approach as the cards
 // (cards/generation.ts); a question has more ways to be wrong, so more rules.
 
 export type QuizTopic = { id: string; name: string; summary: string; documentTitle: string };
-export type ExcerptForQuiz = { id: string; topicId: string; text: string; pageStart: number; pageEnd: number };
+export type ExcerptForQuiz = { id: string; topicId: string; text: string; pageStart: number; pageEnd: number; pageBreaks: number[] };
 export type CleanQuestion = {
   topicId: string;
   chunkId: string;
@@ -28,6 +30,7 @@ export type CleanQuestion = {
 };
 export type QuestionDropReason =
   | 'no such excerpt'
+  | 'quote not in excerpt'
   | 'page not in excerpt'
   | 'empty text'
   | 'too long'
@@ -66,6 +69,9 @@ export function quizInstructions(count: number): string {
     // Both from the step 5 dry run: "29 to 30 ATP" with 29 and 30 both offered, and a "net" figure
     // the excerpt never gave, whose explanation then argued with itself.
     'Exactly one option is correct according to the excerpt. When the excerpt gives a range or an estimate, no wrong option may fall inside it.',
+    // From the NFR-1 check: "J/K" offered next to the same unit in base units, two ranges the notes
+    // both give, "enzymes" when the notes count "enzymes and co-enzymes".
+    'No wrong option may be the right answer in other words, units or notation. If the excerpt gives two different figures or estimates for the same thing, do not ask for that figure.',
     'Ask only for what the excerpt states: no "net", "total" or "most" unless the excerpt gives that exact figure. If justifying the answer would need "however", the question is ambiguous: write a different one.',
     'The rest are "true_false": a statement to judge, options exactly ["True", "False"]. Make some of the statements false.',
     'Each question tests one fact, definition, cause, process step or relationship that matters, and makes sense on its own: never "according to the excerpt" or "in this text".',
@@ -73,7 +79,7 @@ export function quizInstructions(count: number): string {
     'The explanation says in 1 or 2 sentences why the right answer is right, using only what the excerpt says. No outside knowledge.',
     'Write the explanation to the student, who calls the excerpts "your notes": never "the excerpt" or "the text". State the fact, or say "Your notes say...".',
     'Skip reference lists, citations, author names of sources, URLs and figure captions.',
-    "For each question give the number of the excerpt it comes from and the page where its answer is written, within that excerpt's pages.",
+    "For each question give the number of the excerpt it comes from, the page where its answer is written, within that excerpt's pages, and a quote: 5 to 25 words copied exactly from the excerpt, the words that hold the answer.",
     'Write in the language of the excerpts.',
   ].join(' ');
 }
@@ -87,7 +93,8 @@ export function quizPrompt(topics: QuizTopic[], excerpts: ExcerptForQuiz[]): str
       return blocks.length ? `## Topic ${i + 1}: "${t.name}" (from "${t.documentTitle}"): ${t.summary}\n\n${blocks.join('\n\n')}` : '';
     })
     .filter(Boolean);
-  return `Quiz topics: ${topics.map((t) => `"${t.name}"`).join(', ')}\n\n${sections.join('\n\n')}`;
+  // The topic names come first and may be in another language than the notes (see LANGUAGE_REMINDER).
+  return `Quiz topics: ${topics.map((t) => `"${t.name}"`).join(', ')}\n\n${sections.join('\n\n')}\n\n${LANGUAGE_REMINDER}`;
 }
 
 function pageLabel(e: { pageStart: number; pageEnd: number }): string {
@@ -97,7 +104,7 @@ function pageLabel(e: { pageStart: number; pageEnd: number }): string {
 const ABOVE = /\b(all|none|both) of (the )?(above|these)\b/i;
 
 // NFR-7: nothing the model makes reaches the student unchecked. Each question must name an excerpt
-// that was in the prompt and a page inside it; an MCQ needs 4 different, non-empty options; a
+// that was in the prompt and quote it (its page comes from where the quote sits, locate-quote.ts); an MCQ needs 4 different, non-empty options; a
 // true/false exactly True and False; the answer index must point at an option. Bad questions are
 // dropped one by one (counted, for the log); the good ones are kept.
 //
@@ -107,16 +114,23 @@ export function cleanQuestions(
   excerpts: ExcerptForQuiz[],
   max: number,
   random: () => number = Math.random,
-): { questions: CleanQuestion[]; dropped: Partial<Record<QuestionDropReason, number>> } {
+): { questions: CleanQuestion[]; dropped: Partial<Record<QuestionDropReason, number>>; corrected: number; unquoted: string[] } {
   const questions: CleanQuestion[] = [];
   const dropped: Partial<Record<QuestionDropReason, number>> = {};
   const seen = new Set<string>();
   const drop = (reason: QuestionDropReason) => (dropped[reason] = (dropped[reason] ?? 0) + 1);
+  let corrected = 0; // pages the model got wrong
+  const unquoted: string[] = [];
 
   for (const q of answer.questions) {
     const excerpt = Number.isInteger(q.excerpt) ? excerpts[q.excerpt - 1] : undefined; // numbered from 1
     if (!excerpt) { drop('no such excerpt'); continue; }
-    if (!(q.page >= excerpt.pageStart && q.page <= excerpt.pageEnd)) { drop('page not in excerpt'); continue; }
+    const located = locate(excerpt, q.quote, q.page);
+    if ('drop' in located) {
+      drop(located.drop);
+      if (located.drop === 'quote not in excerpt') unquoted.push(q.quote); // logged, to see why quotes miss
+      continue;
+    }
     const prompt = tidy(q.prompt);
     const explanation = tidy(q.explanation);
     if (!prompt || !explanation) { drop('empty text'); continue; }
@@ -134,6 +148,7 @@ export function cleanQuestions(
     if (seen.has(key)) { drop('duplicate'); continue; }
     if (questions.length >= max) { drop('over the limit'); continue; }
     seen.add(key);
+    if (located.page !== q.page) corrected++;
     questions.push({
       topicId: excerpt.topicId,
       chunkId: excerpt.id,
@@ -141,11 +156,11 @@ export function cleanQuestions(
       prompt,
       ...fixed,
       explanation,
-      sourcePage: q.page,
+      sourcePage: located.page,
       difficulty: q.difficulty,
     });
   }
-  return { questions, dropped };
+  return { questions, dropped, corrected, unquoted };
 }
 
 // 4 different, non-empty options, no "all of the above" (it would make no sense once shuffled).

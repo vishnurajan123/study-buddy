@@ -48,7 +48,18 @@ describe('chunkPages', () => {
     expect(chunks.at(-1)!.pageEnd).toBe(4);
     for (const c of chunks) {
       expect(c.text.startsWith(`p${c.pageStart}-`)).toBe(true);
+      // One break per page step, each at the first word of its page.
+      expect(c.pageBreaks).toHaveLength(c.pageEnd - c.pageStart);
+      c.pageBreaks.forEach((offset, k) => expect(c.text.slice(offset).startsWith(`p${c.pageStart + k + 1}-`)).toBe(true));
     }
+  });
+
+  it('repeats the offset for a page without text, so later pages keep their numbers', () => {
+    const [chunk] = chunkPages([{ page: 3, text: 'Alpha beta.' }, { page: 4, text: '' }, { page: 5, text: 'Gamma delta.' }], oneTokenPerWord());
+    expect(chunk).toMatchObject({ pageStart: 3, pageEnd: 5 });
+    expect(chunk!.pageBreaks).toHaveLength(2);
+    expect(chunk!.pageBreaks[0]).toBe(chunk!.pageBreaks[1]);
+    expect(chunk!.text.slice(chunk!.pageBreaks[1]!)).toBe('Gamma delta.');
   });
 
   it('returns nothing for no text', () => {

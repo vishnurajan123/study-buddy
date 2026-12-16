@@ -35,6 +35,9 @@ export const quizGenerationSchema = z.strictObject({
       explanation: z.string().describe('1 or 2 sentences: why the answer is right, using the excerpt'),
       excerpt: z.number().int().describe('The number of the excerpt the question is based on'),
       page: z.number().int().describe('The page of that excerpt where the answer is written'),
+      // The server finds this in the excerpt and takes the page from where it sits (server
+      // src/generation/locate-quote.ts); a quote that is not there drops the question.
+      quote: z.string().describe('5 to 25 words copied exactly from that excerpt: the words that hold the answer'),
       difficulty: difficultySchema,
     }),
   ),

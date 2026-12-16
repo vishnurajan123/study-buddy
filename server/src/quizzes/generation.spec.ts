@@ -8,7 +8,11 @@ const excerpt = (id: string, topicId: string, pageStart: number, pageEnd = pageS
   text: 'x'.repeat(length),
   pageStart,
   pageEnd,
+  pageBreaks: [],
 });
+// The excerpt the cleaning tests use: pages 3-4, page 4 starting at "Pyruvate enters".
+const TEXT = 'Glycolysis splits glucose into pyruvate in the cytosol.\n\nPyruvate enters the mitochondria for the Krebs cycle.';
+const twoPages: ExcerptForQuiz = { id: 'c1', topicId: 't1', text: TEXT, pageStart: 3, pageEnd: 4, pageBreaks: [TEXT.indexOf('Pyruvate enters')] };
 type Q = QuizGeneration['questions'][number];
 const mcq = (over: Partial<Q> = {}): Q => ({
   type: 'mcq',
@@ -18,11 +22,12 @@ const mcq = (over: Partial<Q> = {}): Q => ({
   explanation: 'Glycolysis splits glucose into pyruvate.',
   excerpt: 1,
   page: 3,
+  quote: 'Glycolysis splits glucose into pyruvate',
   difficulty: 'easy',
   ...over,
 });
 const tf = (over: Partial<Q> = {}): Q => mcq({ type: 'true_false', prompt: 'Glycolysis needs oxygen.', options: ['True', 'False'], correctIndex: 1, ...over });
-const clean = (questions: Q[], excerpts = [excerpt('c1', 't1', 3, 4)], max = 10, random = () => 0.5) =>
+const clean = (questions: Q[], excerpts = [twoPages], max = 10, random = () => 0.5) =>
   cleanQuestions({ questions }, excerpts, max, random);
 
 describe('pickQuizExcerpts', () => {
@@ -71,6 +76,18 @@ describe('cleanQuestions (NFR-7)', () => {
     expect([...q.options].sort()).toEqual(['Glucose', 'Oxygen', 'Pyruvate', 'Starch']);
   });
 
+  it('takes the page from where the quote sits, not from the model (NFR-1)', () => {
+    const { questions, corrected } = clean([mcq({ page: 3, quote: 'enters the mitochondria for the Krebs cycle' }), tf({ page: 9 })]);
+    expect(questions.map((q) => q.sourcePage)).toEqual([4, 3]);
+    expect(corrected).toBe(2);
+  });
+
+  it('keeps the model page, if inside the excerpt, when the excerpt does not know its page breaks', () => {
+    const old = { ...twoPages, pageBreaks: [] }; // made before migration 0008
+    expect(clean([mcq({ page: 4 })], [old]).questions[0]!.sourcePage).toBe(4);
+    expect(clean([mcq({ page: 9 })], [old]).dropped).toEqual({ 'page not in excerpt': 1 });
+  });
+
   it('shuffles MCQ options, so the right answer is not always where the model put it', () => {
     const positions = new Set<number>();
     for (const r of [0, 0.3, 0.6, 0.99]) positions.add(clean([mcq()], undefined, 10, () => r).questions[0]!.correctIndex);
@@ -87,7 +104,8 @@ describe('cleanQuestions (NFR-7)', () => {
 
   it.each<[string, Q, string]>([
     ['an excerpt that was not in the prompt', mcq({ excerpt: 2 }), 'no such excerpt'],
-    ['a page outside the excerpt', mcq({ page: 9 }), 'page not in excerpt'],
+    ['a quote that is not in the excerpt', mcq({ quote: 'oxygen is the final electron acceptor' }), 'quote not in excerpt'],
+    ['a quote too short to place', mcq({ quote: 'glucose' }), 'quote not in excerpt'],
     ['an empty question', mcq({ prompt: '  ' }), 'empty text'],
     ['an empty explanation', mcq({ explanation: '' }), 'empty text'],
     ['an over-long question', mcq({ prompt: 'x'.repeat(501) }), 'too long'],

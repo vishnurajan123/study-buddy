@@ -5,6 +5,7 @@ import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { quizGenerationSchema, type AnswerResult, type QuizDto, type QuizGeneration, type QuizSummaryDto, type SubmitAnswerInput } from 'core';
 import type { Database } from '../db/db.module.ts';
 import { answers, chunks, documents, questions, quizzes, topics, type Answer, type Question } from '../db/schema.ts';
+import { GENERATE_MAX_OUTPUT_TOKENS } from '../llm/llm.models.ts';
 import { cleanQuestions, pickQuizExcerpts, questionCount, quizInstructions, quizPrompt } from './generation.ts';
 
 // Next's proxy (client/src/proxy.ts) gives up on a forwarded request after 30 s. A quiz is made
@@ -42,7 +43,7 @@ export class QuizzesService {
     const chosen = topicIds.map((id) => owned.find((t) => t.id === id)!); // in the student's order
 
     const excerpts = await this.db
-      .select({ id: chunks.id, topicId: chunks.topicId, text: chunks.text, pageStart: chunks.pageStart, pageEnd: chunks.pageEnd })
+      .select({ id: chunks.id, topicId: chunks.topicId, text: chunks.text, pageStart: chunks.pageStart, pageEnd: chunks.pageEnd, pageBreaks: chunks.pageBreaks })
       .from(chunks)
       .where(inArray(chunks.topicId, topicIds))
       .orderBy(asc(chunks.position));
@@ -55,11 +56,12 @@ export class QuizzesService {
     const max = questionCount(picked.length);
     const started = Date.now();
     const answer = await this.ask(quizInstructions(max), quizPrompt(chosen, picked));
-    const { questions: made, dropped } = cleanQuestions(answer, picked, max);
+    const { questions: made, dropped, corrected, unquoted } = cleanQuestions(answer, picked, max);
     this.logger.log(
       `Quiz on ${chosen.length} topic(s): ${made.length} kept of ${answer.questions.length} from ${picked.length}/${excerpts.length} excerpts ` +
-        `in ${Date.now() - started} ms${Object.keys(dropped).length ? `; dropped ${JSON.stringify(dropped)}` : ''}`,
+        `in ${Date.now() - started} ms; ${corrected} page(s) corrected from the quote${Object.keys(dropped).length ? `; dropped ${JSON.stringify(dropped)}` : ''}`,
     );
+    if (unquoted.length) this.logger.warn(`Quotes not found in their excerpt: ${JSON.stringify(unquoted)}`);
     if (made.length === 0) throw new ServiceUnavailableException(NOT_NOW);
 
     const quizId = await this.db.transaction(async (tx) => {
@@ -177,6 +179,7 @@ export class QuizzesService {
           instructions,
           prompt,
           temperature: 0.4,
+          maxOutputTokens: GENERATE_MAX_OUTPUT_TOKENS,
           abortSignal: deadline,
           label: 'quiz',
         });

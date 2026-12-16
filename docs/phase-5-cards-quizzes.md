@@ -366,3 +366,69 @@ The last fix: explanations said "The excerpt states…"; the student never sees 
   - bad requests (no topics, a repeat, 6 topics) are 400; another user gets 404 everywhere.
 - The fake's failure marker is now `FAIL-GENERATE` (was `FAIL-CARDS`): it fails cards and quizzes alike.
 - Browser (headless Edge, a temporary user, the real API and Groq), 23/23: topic choice (5 at most), the quiz opens in 5.4 s, no answers in what the browser can read, focus on the question, instant grading, the page tag, 10 answers saved, the score screen matches the database, a reload keeps it, the list, no sideways scrolling at 375 px, "Quiz me" from a topic page, no console errors.
+
+## Step 6: checkpoint
+
+Three checks from the plan: NFR-1 (at least 45 of 50 generated questions answerable from the page they cite), NFR-7 (no malformed model output reaches the API), and the browser flows at desktop and 375 px. The first NFR-1 run failed, and fixing it changed how cards and questions get their page.
+
+### 6.1 How NFR-1 is measured
+
+- A temporary user uploads the 3 eval PDFs (`server/eval/documents/`) through the real API and makes quizzes on pairs of topics, about one a minute (Groq's free tier).
+- A script stores every question with the **text of its cited page, extracted straight from the PDF** (not from our chunks, so our own chunking cannot hide a mistake).
+- 50 questions are drawn with a fixed seed.
+- Two reviewers (separate AI agents, each without the other's answers) grade all 50 against one rubric: the cited page alone holds the answer, the marked answer is right, exactly one option is defensible, the question makes sense on its own. Disagreements are read by hand.
+
+### 6.2 Round 1: 39 of 50, failed
+
+Both reviewers failed the same 11 questions:
+
+| Why | Count |
+| --- | --- |
+| The fact is on the page next to the cited one | 7 |
+| Two options are right (J/K and the same unit in base units; two ranges the page both gives) | 3 |
+| Asks for a number the page does not give alone ("enzymes" where it says "enzymes and co-enzymes") | 1 |
+
+The wrong pages were confirmed by searching the PDF itself. The cause was ours, not the model's: an excerpt often spans two pages (`page_start` 4, `page_end` 5), but its text shows no page break, so the model **guessed** the page and the server only checked that the guess was inside the excerpt's range.
+
+### 6.3 The fix: the server finds the page from a quote
+
+Instead of trusting the model's page number:
+
+1. **Page breaks are stored.** The chunker already knows the page of every word. It now also records where in the chunk's text each next page starts: `chunks.page_breaks integer[]` (migration 0008). A chunk with text from pages 4 and 5 might store `[1830]`: page 5 starts at character 1,830.
+2. **The model quotes its source.** Every card and question now has a `quote` field: 5 to 25 words copied from the excerpt.
+3. **The server looks the quote up** (`src/generation/locate-quote.ts`) and counts the page breaks before it: that is the page. If the quote is not in the excerpt, the card or question is dropped, because nothing shows it came from the notes.
+
+Matching is forgiving about things that are not content: case, spaces and line breaks, the many kinds of dash and quotation mark (models write U+2011, a non-breaking hyphen), and end punctuation. The first version demanded the whole quote and dropped 12 of 50 questions. Their quotes were faithful but edited at the edges: the model added ", generating heat" at the end, began with "CAM plants fix" where the notes say "and fix", or skipped words with "...". So now the **longest part copied word for word must cover at least 60% of the quote's words** (and 15 characters), and "..." splits a quote into parts. That dropped 5 of 49, almost all of them formulas ("dU = T dS - p dV") that the PDF text spells differently.
+
+Excerpts made before migration 0008 have no page breaks; for them the model's page is kept if it is inside the excerpt, as before. A document gets page breaks when it is processed again (a new upload).
+
+Two prompt rules came from the other 4 failures: no wrong option may be the right answer in other words, units or notation; and when the excerpt gives two figures for the same thing, do not ask for that figure.
+
+RN comparison: it is like not trusting a scroll position the client reports, and computing it on the server from the item's id instead.
+
+### 6.4 A hidden limit: 3,072 output tokens
+
+Round 3's quizzes came back with 1 to 6 questions instead of 10. The log showed why: 6 of 9 calls used **exactly 3,072 output tokens**, so the answer was cut off. Nothing in our code or the AI libraries sets that number; Groq applies it when the request names no maximum. With reasoning `medium` plus the new quotes, a quiz needs a little more. The `generate` calls now pass `maxOutputTokens: 6000` (`GENERATE_MAX_OUTPUT_TOKENS` in `llm.models.ts`); the next quiz used 3,128 tokens and kept 10 of 10.
+
+Lesson: when a model's output is shorter than asked, check whether it hit a token limit before blaming the prompt.
+
+### 6.5 Round 3: 48 of 50, passed
+
+54 questions from fresh uploads (so every excerpt has page breaks), 50 sampled, two new reviewers. Both passed 48 and failed the same 2; neither found a question citing the wrong page.
+
+- A true/false stated "the maximum is 28-30 ATP" as a fact; the page says "likely maximum" and also gives 30-32.
+- "Which is spontaneous at high temperatures?" had a second option that is spontaneous at all temperatures.
+
+Both are wording, not grounding. One pass is lenient: the page gives a range (450,000 to 800,000) and the answer 600,000 is the only option inside it. Even counted as a fail, 47 of 50 is above the target.
+
+About the sample: 44 of the 54 questions were made while the output limit still cut some answers short. The cut changed how many questions a quiz got, not how each was written (same prompt, same quote check).
+
+### 6.6 NFR-7 and the browser
+
+- NFR-7: e2e tests feed malformed output from the fake model: the wrong shape (asked once more, then given up), **broken JSON** (new: a cut-off answer), out-of-range answers, quotes that are not in the notes (cited as page 999), excerpts that do not exist, providers failing (unit tests cover a page outside an excerpt without page breaks). A quiz answers 503 with nothing saved; a cards job ends `failed` with no cards.
+- Browser (headless Edge, real API and Groq): cards 25/25 and quizzes 23/23, desktop and 375 px. The first quiz run failed only because Groq's per-minute token limit was used up by the checkpoint's own quizzes (429, then Gemini out of quota, then the 25 s deadline); the rerun passed.
+
+### 6.7 Also fixed
+
+- Groq once named all topics of an English document in German. Every prompt that makes topics, cards or quizzes now ends with "Write every name, summary, question and answer in the same language as the excerpts above." The rule is placed at the end on purpose: Phase 4 showed that models follow instructions after the content better than ones in the system prompt.
+- Each card or quiz log line says how many pages were corrected from the quote, and lists the quotes that were not found.

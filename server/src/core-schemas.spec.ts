@@ -41,13 +41,13 @@ describe('schemas sent to the language model', () => {
     // question must not fail the whole quiz. The server's cleaning step drops it.
     const answer = {
       questions: [
-        { type: 'mcq', prompt: 'Q', options: ['a', 'b', 'c', 'd', 'e'], correctIndex: 9, explanation: '', excerpt: 99, page: -1, difficulty: 'easy' },
+        { type: 'mcq', prompt: 'Q', options: ['a', 'b', 'c', 'd', 'e'], correctIndex: 9, explanation: '', excerpt: 99, page: -1, quote: 'not in the notes', difficulty: 'easy' },
       ],
     };
     expect(quizGenerationSchema.safeParse(answer).success).toBe(true);
     // ...but not a different shape: that is a malformed answer (retried once, then skipped).
     expect(quizGenerationSchema.safeParse({ questions: [{ prompt: 'Q' }] }).success).toBe(false);
-    expect(cardGenerationSchema.safeParse({ cards: [{ front: 'Q', back: 'A', excerpt: 1, page: 2, extra: true }] }).success).toBe(false);
+    expect(cardGenerationSchema.safeParse({ cards: [{ front: 'Q', back: 'A', excerpt: 1, page: 2, quote: 'q', extra: true }] }).success).toBe(false);
   });
 });
 

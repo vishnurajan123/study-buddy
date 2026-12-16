@@ -91,6 +91,12 @@ export const chunks = pgTable(
     pageStart: integer('page_start').notNull(),
     pageEnd: integer('page_end').notNull(),
     text: text('text').notNull(),
+    // Where in `text` each next page begins (character offsets), one per page step: the page of
+    // any position = page_start + how many breaks are at or before it. An empty page in between
+    // repeats the offset. Phase 5 checkpoint: cards and quizzes take their page from where their
+    // quote sits, instead of trusting the model. Empty for chunks made before migration 0008
+    // (they cover pages they cannot locate inside; a one-page chunk needs none).
+    pageBreaks: integer('page_breaks').array().notNull().default(sql`'{}'`),
     // pgvector's vector type (enabled by migration 0000). Must match EMBEDDING_DIMENSIONS.
     embedding: vector('embedding', { dimensions: 384 }).notNull(),
     // Keyword search (Phase 4): the chunk's words for Postgres full-text search, English rules

@@ -35,6 +35,12 @@ const GEMINI_PROVIDER_OPTIONS = { google: { thinkingConfig: { thinkingLevel: 'lo
 const GROQ_PROVIDER_OPTIONS = { groq: { reasoningEffort: 'low' } };
 const GROQ_GENERATE_PROVIDER_OPTIONS = { groq: { reasoningEffort: 'medium' } };
 
+// Output limit for model 'generate' (cards, quizzes): reasoning + the JSON answer. Without one,
+// Groq stopped gpt-oss at exactly 3,072 tokens (6 of 9 quizzes on 2026-12-16, cut mid-answer, so
+// 1 to 6 questions instead of 10). Not documented that we found; measured. A medium-reasoning quiz
+// needs about 2,500 to 4,000.
+export const GENERATE_MAX_OUTPUT_TOKENS = 6000;
+
 export function buildModels(config: ConfigService): Record<string, AiModelDefinition> {
   const key = (name: string) => config.get<string>(name)?.trim() || undefined;
   const models: Record<string, AiModelDefinition> = {};

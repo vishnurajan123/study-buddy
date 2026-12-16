@@ -1,13 +1,23 @@
 import { CARD_FRONT_MAX_CHARS } from 'core';
 import { cardCount, cardPrompt, cleanCards, pickExcerpts, type ExcerptForCards } from './generation.ts';
 
-const excerpt = (n: number, pageStart: number, pageEnd = pageStart, text = `Text of excerpt ${n}.`): ExcerptForCards => ({
+const excerpt = (n: number, pageStart: number, pageEnd = pageStart, text = `Text of excerpt ${n}.`, pageBreaks: number[] = []): ExcerptForCards => ({
   id: `chunk-${n}`,
   text,
   pageStart,
   pageEnd,
+  pageBreaks,
 });
-const card = (front: string, excerptNo: number, page: number, back = 'An answer.') => ({ front, back, excerpt: excerptNo, page });
+// Excerpt 1 is page 3; excerpt 2 spans pages 4-5, with page 5 starting at "NADH".
+const two = 'ATP is the energy currency of the cell.\n\nNADH carries electrons to the chain.';
+const QUOTES: Record<number, string> = { 1: 'happens in the cytosol of the cell', 2: 'NADH carries electrons to the chain' };
+const card = (front: string, excerptNo: number, page: number, back = 'An answer.', quote = QUOTES[excerptNo] ?? 'not in any excerpt at all') => ({
+  front,
+  back,
+  excerpt: excerptNo,
+  page,
+  quote,
+});
 
 describe('pickExcerpts', () => {
   it('keeps every excerpt of a small topic', () => {
@@ -45,22 +55,40 @@ describe('cardPrompt', () => {
 });
 
 describe('cleanCards', () => {
-  const excerpts = [excerpt(1, 3), excerpt(2, 4, 5)];
+  const excerpts = [excerpt(1, 3, 3, 'Glycolysis happens in the cytosol of the cell.'), excerpt(2, 4, 5, two, [two.indexOf('NADH')])];
 
   it('keeps good cards with their excerpt and page', () => {
-    const { cards, dropped } = cleanCards({ cards: [card('What is ATP?', 2, 5, 'The energy currency.')] }, excerpts, 10);
-    expect(cards).toEqual([{ chunkId: 'chunk-2', front: 'What is ATP?', back: 'The energy currency.', sourcePage: 5 }]);
+    const { cards, dropped, corrected } = cleanCards({ cards: [card('What does NADH do?', 2, 5, 'Carries electrons.')] }, excerpts, 10);
+    expect(cards).toEqual([{ chunkId: 'chunk-2', front: 'What does NADH do?', back: 'Carries electrons.', sourcePage: 5 }]);
     expect(dropped).toEqual({});
+    expect(corrected).toBe(0);
   });
 
-  it('drops a card whose excerpt does not exist or whose page is outside it (NFR-7)', () => {
+  it('takes the page from where the quote sits, not from the model (NFR-1)', () => {
+    const { cards, corrected } = cleanCards(
+      { cards: [card('What is ATP?', 2, 5, 'The energy currency.', 'ATP is the energy currency of the cell'), card('Where?', 1, 4)] },
+      excerpts,
+      10,
+    );
+    expect(cards.map((c) => c.sourcePage)).toEqual([4, 3]);
+    expect(corrected).toBe(2);
+  });
+
+  it('drops a card whose excerpt does not exist or that does not quote it (NFR-7)', () => {
     const { cards, dropped } = cleanCards(
-      { cards: [card('A?', 0, 3), card('B?', 3, 3), card('C?', 1.5, 3), card('D?', 1, 4), card('E?', 2, 3), card('F?', 2, 4)] },
+      { cards: [card('A?', 0, 3), card('B?', 3, 3), card('C?', 1.5, 3), card('D?', 1, 3, 'x', 'mitochondria make most of the ATP'), card('F?', 2, 5)] },
       excerpts,
       10,
     );
     expect(cards.map((c) => c.front)).toEqual(['F?']);
-    expect(dropped).toEqual({ 'no such excerpt': 3, 'page not in excerpt': 2 });
+    expect(dropped).toEqual({ 'no such excerpt': 3, 'quote not in excerpt': 1 });
+  });
+
+  it('keeps the model page, if inside the excerpt, when the excerpt does not know its page breaks', () => {
+    const old = [excerpts[0]!, { ...excerpts[1]!, pageBreaks: [] }]; // made before migration 0008
+    const { cards, dropped } = cleanCards({ cards: [card('A?', 2, 4), card('B?', 2, 7)] }, old, 10);
+    expect(cards.map((c) => [c.front, c.sourcePage])).toEqual([['A?', 4]]);
+    expect(dropped).toEqual({ 'page not in excerpt': 1 });
   });
 
   it('drops empty, too long and repeated cards, and stops at the limit', () => {
@@ -70,7 +98,7 @@ describe('cleanCards', () => {
           card('  ', 1, 3),
           card('x'.repeat(CARD_FRONT_MAX_CHARS + 1), 1, 3),
           card('What is ATP?', 1, 3),
-          card('what is ATP ?', 2, 4), // the same question
+          card('what is ATP ?', 2, 5), // the same question
           card('What is NADH?', 1, 3),
           card('What is FADH2?', 1, 3),
         ],

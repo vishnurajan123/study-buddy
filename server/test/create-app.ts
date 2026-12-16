@@ -78,14 +78,16 @@ function fakeChat(call: FakeModelCall) {
 export const FAIL_GENERATE_MARKER = 'FAIL-GENERATE'; // every provider fails
 export const MALFORMED_ONCE_MARKER = 'MALFORMED-ONCE'; // a wrong shape first, a good answer when asked again
 export const MALFORMED_ALWAYS_MARKER = 'MALFORMED-ALWAYS'; // a wrong shape every time
+export const BROKEN_JSON_MARKER = 'BROKEN-JSON'; // text that is not JSON at all, every time (a cut-off answer)
 
 // Prompts already answered with a wrong shape. Per process: both tries of one job (or one quiz
 // request) run in the same process, so this sees them both even though another test file's app
 // may run a card job.
 const malformedOnce = new Set<string>();
 
-// Answers like a model making cards: for each excerpt one good card (on its first page), plus a
-// card citing page 999 and a repeat of the first, so every run exercises the cleaning step.
+// Answers like a model making cards: for each excerpt one good card (on its first page, quoting the
+// excerpt's first words), plus a card whose quote is not in the notes and a repeat of the first, so
+// every run exercises the cleaning step.
 // Quiz prompts (they start with "Quiz topics:") get fakeQuiz.
 function fakeGenerate(call: FakeModelCall) {
   const prompt = call.lastUserMessage ?? '';
@@ -93,31 +95,40 @@ function fakeGenerate(call: FakeModelCall) {
   const quiz = prompt.startsWith('Quiz topics:');
   const wrongShape = { object: quiz ? { questions: [{ question: 'not the schema' }] } : { cards: [{ question: 'not the schema' }] } };
   if (prompt.includes(MALFORMED_ALWAYS_MARKER)) return wrongShape;
+  if (prompt.includes(BROKEN_JSON_MARKER)) return { text: quiz ? '{"questions": [{"type": "mcq", "prompt": "Cut o' : '{"cards": [{"front": "Cut o' };
   if (prompt.includes(MALFORMED_ONCE_MARKER) && !malformedOnce.has(prompt)) {
     malformedOnce.add(prompt);
     return wrongShape;
   }
-  const excerpts = [...prompt.matchAll(/^\[Excerpt (\d+)\] \(pages? (\d+)/gm)].map((m) => ({ n: Number(m[1]), page: Number(m[2]) }));
+  // Each excerpt's number, first page and first 8 words (the quote the server looks up).
+  const excerpts = [...prompt.matchAll(/^\[Excerpt (\d+)\] \(pages? (\d+)[^\n]*\n([\s\S]*?)(?=\n\n\[Excerpt |\n\n## |(?![\s\S]))/gm)].map((m) => ({
+    n: Number(m[1]),
+    page: Number(m[2]),
+    quote: m[3]!.trim().split(/\s+/).slice(0, 8).join(' '),
+  }));
   if (quiz) return fakeQuiz(excerpts);
-  const good = excerpts.map(({ n, page }) => ({ front: `What does excerpt ${n} say?`, back: `What is on page ${page}.`, excerpt: n, page }));
-  return { object: { cards: [...good, { front: 'Bad page?', back: 'No.', excerpt: 1, page: 999 }, good[0]!] } };
+  const good = excerpts.map(({ n, page, quote }) => ({ front: `What does excerpt ${n} say?`, back: `What is on page ${page}.`, excerpt: n, page, quote }));
+  return { object: { cards: [...good, { front: 'Not quoted?', back: 'No.', excerpt: 1, page: 999, quote: NOT_IN_NOTES_QUOTE }, good[0]!] } };
 }
 
 // Answers like a model making a quiz: per excerpt one good MCQ (right answer "Right <n>", given
 // first) and one good true/false; then one of each way a question can be wrong. Only the good ones
 // may reach the API (NFR-7).
-function fakeQuiz(excerpts: { n: number; page: number }[]) {
+const NOT_IN_NOTES_QUOTE = 'words that the notes never contain anywhere';
+
+function fakeQuiz(excerpts: { n: number; page: number; quote: string }[]) {
   const base = { explanation: 'The notes say so.', difficulty: 'easy' as const };
-  const good = excerpts.flatMap(({ n, page }) => [
-    { ...base, type: 'mcq' as const, prompt: `Which is right about excerpt ${n}?`, options: [`Right ${n}`, `Wrong ${n}a`, `Wrong ${n}b`, `Wrong ${n}c`], correctIndex: 0, excerpt: n, page },
-    { ...base, type: 'true_false' as const, prompt: `Excerpt ${n} is true.`, options: ['true', 'false'], correctIndex: 0, excerpt: n, page },
+  const good = excerpts.flatMap(({ n, page, quote }) => [
+    { ...base, type: 'mcq' as const, prompt: `Which is right about excerpt ${n}?`, options: [`Right ${n}`, `Wrong ${n}a`, `Wrong ${n}b`, `Wrong ${n}c`], correctIndex: 0, excerpt: n, page, quote },
+    { ...base, type: 'true_false' as const, prompt: `Excerpt ${n} is true.`, options: ['true', 'false'], correctIndex: 0, excerpt: n, page, quote },
   ]);
+  const first = { excerpt: 1, page: excerpts[0]!.page, quote: excerpts[0]!.quote };
   const bad = [
-    { ...base, type: 'mcq' as const, prompt: 'Three options?', options: ['A', 'B', 'C'], correctIndex: 0, excerpt: 1, page: excerpts[0]!.page },
-    { ...base, type: 'mcq' as const, prompt: 'Answer out of range?', options: ['A', 'B', 'C', 'D'], correctIndex: 7, excerpt: 1, page: excerpts[0]!.page },
-    { ...base, type: 'mcq' as const, prompt: 'Wrong page?', options: ['A', 'B', 'C', 'D'], correctIndex: 1, excerpt: 1, page: 999 },
-    { ...base, type: 'true_false' as const, prompt: 'Yes or no?', options: ['Yes', 'No'], correctIndex: 0, excerpt: 1, page: excerpts[0]!.page },
-    { ...base, type: 'mcq' as const, prompt: 'No such excerpt?', options: ['A', 'B', 'C', 'D'], correctIndex: 0, excerpt: 99, page: 1 },
+    { ...base, type: 'mcq' as const, prompt: 'Three options?', options: ['A', 'B', 'C'], correctIndex: 0, ...first },
+    { ...base, type: 'mcq' as const, prompt: 'Answer out of range?', options: ['A', 'B', 'C', 'D'], correctIndex: 7, ...first },
+    { ...base, type: 'mcq' as const, prompt: 'Not quoted?', options: ['A', 'B', 'C', 'D'], correctIndex: 1, excerpt: 1, page: 999, quote: NOT_IN_NOTES_QUOTE },
+    { ...base, type: 'true_false' as const, prompt: 'Yes or no?', options: ['Yes', 'No'], correctIndex: 0, ...first },
+    { ...base, type: 'mcq' as const, prompt: 'No such excerpt?', options: ['A', 'B', 'C', 'D'], correctIndex: 0, excerpt: 99, page: 1, quote: 'whatever it is, excerpt 99 does not exist' },
     good[0]!, // a repeat
   ];
   return { object: { questions: [...good, ...bad] } };
