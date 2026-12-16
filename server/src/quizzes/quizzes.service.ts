@@ -2,13 +2,14 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { AiOutputError, AiService } from '@nestjs/ai';
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
-import { quizGenerationSchema, type AnswerResult, type QuizDto, type QuizGeneration, type QuizSummaryDto, type SubmitAnswerInput } from 'core';
+import { quizGenerationSchema, type AnswerResult, type Difficulty, type QuizDto, type QuizGeneration, type QuizKind, type QuizSummaryDto, type SubmitAnswerInput } from 'core';
 import { Clock } from '../common/clock.ts';
 import type { Database } from '../db/db.module.ts';
 import { answers, chunks, documents, questions, quizzes, topics, type Answer, type Question } from '../db/schema.ts';
 import { GENERATE_MAX_OUTPUT_TOKENS } from '../llm/llm.models.ts';
 import { recordAnswer } from '../review/topic-mastery.ts';
-import { cleanQuestions, pickQuizExcerpts, questionCount, quizInstructions, quizPrompt } from './generation.ts';
+import { cleanQuestions, pickQuizExcerpts, questionCount, quizInstructions, quizPrompt, type ExcerptForQuiz, type QuizTopic } from './generation.ts';
+import { PracticeQueue } from './practice.queue.ts';
 
 // Next's proxy (client/src/proxy.ts) gives up on a forwarded request after 30 s. A quiz is made
 // inside the request, so both tries together must finish well before that: after 25 s the call is
@@ -32,6 +33,7 @@ export class QuizzesService {
     @InjectDrizzle() private readonly db: Database,
     private readonly ai: AiService,
     private readonly clock: Clock,
+    private readonly practice: PracticeQueue,
   ) {}
 
   // FR-17: the chosen topics' excerpts -> one model call (model 'generate': Groq first) -> every
@@ -56,28 +58,53 @@ export class QuizzesService {
     );
     if (picked.length === 0) throw new ConflictException('These topics have no text to make questions from.');
 
-    const max = questionCount(picked.length);
+    const quizId = await this.makeQuiz({
+      userId,
+      kind: 'chosen',
+      chosen,
+      picked,
+      excerptCount: excerpts.length,
+      max: questionCount(picked.length),
+      timeoutMs: QUIZ_TIMEOUT_MS,
+    });
+    return this.get(userId, quizId);
+  }
+
+  // One model call -> every question checked (generation.ts) -> the quiz and its good questions
+  // saved together. Shared by the student's quizzes (above) and the practice quizzes for weak topics
+  // (practice.service.ts, Phase 6). Throws 503 when no usable question came back; nothing is saved.
+  async makeQuiz(input: {
+    userId: string;
+    kind: QuizKind;
+    chosen: QuizTopic[];
+    picked: ExcerptForQuiz[];
+    excerptCount: number; // how many the topics have, for the log
+    max: number;
+    difficulty?: Difficulty; // all questions at this level (practice); left out = a mix
+    timeoutMs: number;
+  }): Promise<string> {
+    const { userId, kind, chosen, picked, max } = input;
     const started = Date.now();
-    const answer = await this.ask(quizInstructions(max), quizPrompt(chosen, picked));
+    const answer = await this.ask(quizInstructions(max, input.difficulty), quizPrompt(chosen, picked), input.timeoutMs);
     const { questions: made, dropped, corrected, unquoted } = cleanQuestions(answer, picked, max);
     this.logger.log(
-      `Quiz on ${chosen.length} topic(s): ${made.length} kept of ${answer.questions.length} from ${picked.length}/${excerpts.length} excerpts ` +
+      `${kind === 'practice' ? 'Practice quiz' : 'Quiz'} on ${chosen.length} topic(s): ${made.length} kept of ${answer.questions.length} from ${picked.length}/${input.excerptCount} excerpts ` +
         `in ${Date.now() - started} ms; ${corrected} page(s) corrected from the quote${Object.keys(dropped).length ? `; dropped ${JSON.stringify(dropped)}` : ''}`,
     );
     if (unquoted.length) this.logger.warn(`Quotes not found in their excerpt: ${JSON.stringify(unquoted)}`);
     if (made.length === 0) throw new ServiceUnavailableException(NOT_NOW);
 
-    const quizId = await this.db.transaction(async (tx) => {
+    const topicIds = chosen.map((t) => t.id);
+    return this.db.transaction(async (tx) => {
       // FOR SHARE on the topics: a document being deleted right now waits until this commits (and
       // then removes these questions with it), and one deleted while the model was answering is
       // noticed here instead of failing on the foreign key.
       const still = await tx.select({ id: topics.id }).from(topics).where(inArray(topics.id, topicIds)).for('share');
       if (still.length !== topicIds.length) throw new NotFoundException('Topic not found');
-      const [quiz] = await tx.insert(quizzes).values({ userId }).returning({ id: quizzes.id });
+      const [quiz] = await tx.insert(quizzes).values({ userId, kind, createdAt: this.clock.now() }).returning({ id: quizzes.id });
       await tx.insert(questions).values(made.map((q, position) => ({ ...q, quizId: quiz!.id, position })));
       return quiz!.id;
     });
-    return this.get(userId, quizId);
   }
 
   // The quiz with its questions; answered ones carry their result. Unanswered ones have no right
@@ -101,6 +128,7 @@ export class QuizzesService {
     const firstSeen = (id: string) => rows.findIndex((r) => r.question.topicId === id);
     return {
       id: quiz.id,
+      kind: quiz.kind,
       createdAt: quiz.createdAt.toISOString(),
       topics: topicRows.sort((a, b) => firstSeen(a.id) - firstSeen(b.id)),
       questions: rows.map(({ question, answer }) => ({
@@ -122,6 +150,7 @@ export class QuizzesService {
     const rows = await this.db
       .select({
         id: quizzes.id,
+        kind: quizzes.kind,
         createdAt: quizzes.createdAt,
         questionCount: count(questions.id),
         answeredCount: count(answers.id),
@@ -173,15 +202,17 @@ export class QuizzesService {
         })
         .onConflictDoNothing({ target: answers.questionId })
         .returning();
-      if (row) await recordAnswer(tx, question.topicId, row.isCorrect);
-      return row;
+      const mastery = row ? await recordAnswer(tx, question.topicId, row.isCorrect) : null;
+      return row ? { row, mastery: mastery! } : null;
     });
     if (!saved) throw new ConflictException('This question has already been answered.');
-    return toAnswerResult(question, saved);
+    // After the commit, not inside it: the worker must find the answer saved (FR-21).
+    if (saved.mastery.weak) await this.practice.request(question.topicId);
+    return toAnswerResult(question, saved.row);
   }
 
-  private async ask(instructions: string, prompt: string): Promise<QuizGeneration> {
-    const deadline = AbortSignal.timeout(QUIZ_TIMEOUT_MS); // one deadline for both tries
+  private async ask(instructions: string, prompt: string, timeoutMs: number): Promise<QuizGeneration> {
+    const deadline = AbortSignal.timeout(timeoutMs); // one deadline for both tries
     // SRS 8.3 / NFR-7: an answer that does not fit the schema is asked for once more, then the
     // request fails with 503 (logged). Nothing is saved.
     for (let attempt = 1; ; attempt++) {

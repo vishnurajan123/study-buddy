@@ -7,7 +7,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { answerResultSchema, authResponseSchema, documentDetailSchema, documentSchema, quizListSchema, quizSchema, type TopicDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
-import { chunks, documents, questions, users, topics as topicsTable } from '../src/db/schema.ts';
+import { chunks, documents, questions, quizzes, users, topics as topicsTable } from '../src/db/schema.ts';
 import { BROKEN_JSON_MARKER, FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
@@ -141,7 +141,9 @@ describe('Quizzes (e2e)', () => {
   });
 
   it('asks again once after a wrong shape; a wrong shape twice, broken JSON or a failed model is 503 with nothing saved (NFR-7)', async () => {
-    const before = await db.$count(questions);
+    // Counted for this test's user only: other test files add and delete questions in parallel.
+    const mine = () => db.$count(questions, inArray(questions.quizId, db.select({ id: quizzes.id }).from(quizzes).innerJoin(users, eq(users.id, quizzes.userId)).where(eq(users.email, emails[0]!))));
+    const before = await mine();
     const once = await topicsFrom(`Diffusion spreads particles evenly. ${MALFORMED_ONCE_MARKER}`);
     await api().post('/quizzes', { topicIds: [once.topics[0]!.id] }).expect(201);
 
@@ -152,7 +154,7 @@ describe('Quizzes (e2e)', () => {
       expect(res.body.message).toBe('Could not make a quiz right now. Try again in a minute.');
       expect(quizListSchema.parse((await api().get('/quizzes')).body)).toHaveLength(quizzesBefore);
     }
-    expect(await db.$count(questions)).toBeGreaterThan(before); // only the MALFORMED-ONCE quiz
+    expect(await mine()).toBeGreaterThan(before); // only the MALFORMED-ONCE quiz
   });
 
   it('refuses bad requests and other users\' topics and quizzes (NFR-9)', async () => {

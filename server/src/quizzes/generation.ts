@@ -60,7 +60,43 @@ export function questionCount(excerptCount: number): number {
   return Math.min(QUIZ_QUESTION_COUNT, Math.max(QUESTIONS_MIN, excerptCount * QUESTIONS_PER_EXCERPT));
 }
 
-export function quizInstructions(count: number): string {
+// Phase 6, FR-21: a weak topic gets a practice quiz of 5 questions, one level easier, from the
+// excerpts its earlier questions used least. A smaller budget than a full quiz: 5 questions need
+// only a few excerpts.
+export const PRACTICE_QUESTION_COUNT = 5;
+export const PRACTICE_BUDGET_CHARS = 6_000;
+
+const DIFFICULTY_MEANING: Record<Difficulty, string> = {
+  easy: 'recall a fact the excerpt states directly',
+  medium: 'explain or connect two facts',
+  hard: 'apply or compare',
+};
+
+// One level easier; easy stays easy.
+export function easier(difficulty: Difficulty): Difficulty {
+  return difficulty === 'hard' ? 'medium' : 'easy';
+}
+
+// Excerpts that no question has used yet come first (FR-21: "unused chunks"), then the least used.
+// Taken in that order while they fit the budget (always one), then put back in document order so
+// the prompt reads like the notes.
+export function pickPracticeExcerpts<T extends { text: string; position: number; useCount: number }>(
+  excerpts: T[],
+  budget = PRACTICE_BUDGET_CHARS,
+): T[] {
+  const byUse = [...excerpts].sort((a, b) => a.useCount - b.useCount || a.position - b.position);
+  const picked: T[] = [];
+  let used = 0;
+  for (const e of byUse) {
+    if (picked.length && used + e.text.length > budget) continue; // a shorter one may still fit
+    picked.push(e);
+    used += e.text.length;
+  }
+  return picked.sort((a, b) => a.position - b.position);
+}
+
+// `difficulty`: every question at that level (practice quizzes); left out, a mix (chosen quizzes).
+export function quizInstructions(count: number, difficulty?: Difficulty): string {
   return [
     'You write quiz questions for a student revising their own notes.',
     `Write ${count} questions from the numbered excerpts, spread evenly over the topics; fewer only if the excerpts hold too little.`,
@@ -75,7 +111,9 @@ export function quizInstructions(count: number): string {
     'Ask only for what the excerpt states: no "net", "total" or "most" unless the excerpt gives that exact figure. If justifying the answer would need "however", the question is ambiguous: write a different one.',
     'The rest are "true_false": a statement to judge, options exactly ["True", "False"]. Make some of the statements false.',
     'Each question tests one fact, definition, cause, process step or relationship that matters, and makes sense on its own: never "according to the excerpt" or "in this text".',
-    'Mix difficulties: easy = recall a fact, medium = explain or connect two facts, hard = apply or compare.',
+    difficulty
+      ? `Every question is "${difficulty}": ${DIFFICULTY_MEANING[difficulty]}. The student is struggling with this topic, so keep the questions clear and direct.`
+      : 'Mix difficulties: easy = recall a fact, medium = explain or connect two facts, hard = apply or compare.',
     'The explanation says in 1 or 2 sentences why the right answer is right, using only what the excerpt says. No outside knowledge.',
     'Write the explanation to the student, who calls the excerpts "your notes": never "the excerpt" or "the text". State the fact, or say "Your notes say...".',
     'Skip reference lists, citations, author names of sources, URLs and figure captions.',

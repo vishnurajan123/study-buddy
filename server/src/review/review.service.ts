@@ -4,6 +4,7 @@ import { and, asc, eq, gte, isNull, lt, notInArray, or, sql, type SQL } from 'dr
 import type { ReviewCardDto, ReviewQueueDto, ReviewReason, ReviewResultDto } from 'core';
 import { Clock } from '../common/clock.ts';
 import type { Database } from '../db/db.module.ts';
+import { PracticeQueue } from '../quizzes/practice.queue.ts';
 import { cardReviews, cards, documents, reviews, topics } from '../db/schema.ts';
 import { dayBounds } from './day.ts';
 import { ANSWERS_BEFORE_WEAK, WEAK_BELOW } from './mastery.ts';
@@ -23,6 +24,7 @@ export class ReviewService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly clock: Clock,
+    private readonly practice: PracticeQueue,
   ) {}
 
   // Today's queue, in three parts, in this order:
@@ -77,7 +79,7 @@ export class ReviewService {
   // history, and the topic's mastery (FR-20), all in one transaction.
   async review(userId: string, cardId: string, grade: number): Promise<ReviewResultDto> {
     const now = this.clock.now();
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       // The card, if it is the user's. FOR UPDATE OF cards locks just the card row: a second grade
       // for the same card (a double click, another tab) waits and then builds on this one.
       const [card] = await tx
@@ -103,6 +105,9 @@ export class ReviewService {
 
       return { cardId, grade, intervalDays: next.intervalDays, dueAt: dueAt.toISOString(), topic };
     });
+    // FR-21, after the commit: a weak topic gets a practice quiz (the worker decides if one is due).
+    if (result.topic.weak) await this.practice.request(result.topic.topicId);
+    return result;
   }
 
   // The user's cards (not reported) that match `where`, with their topic and document.

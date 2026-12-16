@@ -160,6 +160,10 @@ export const cards = pgTable(
   (t) => [index('cards_topic_id_idx').on(t.topicId), index('cards_chunk_id_idx').on(t.chunkId)],
 );
 
+// Who started a quiz: the student, on topics they chose (FR-17), or the app, as practice for a weak
+// topic (FR-21, Phase 6).
+export const quizKind = pgEnum('quiz_kind', ['chosen', 'practice']);
+
 // One quiz attempt (FR-17). Its topics and score are not stored here: the topics are those of its
 // questions and the score is counted from its answers. A stored copy could only fall out of date.
 export const quizzes = pgTable(
@@ -169,6 +173,7 @@ export const quizzes = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    kind: quizKind('kind').notNull().default('chosen'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('quizzes_user_id_idx').on(t.userId, t.createdAt)],

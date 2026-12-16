@@ -19,6 +19,10 @@ export type QuestionType = z.infer<typeof questionTypeSchema>;
 export const difficultySchema = z.enum(['easy', 'medium', 'hard']);
 export type Difficulty = z.infer<typeof difficultySchema>;
 
+// Who started the quiz: the student ('chosen' topics) or the app ('practice' for a weak topic, FR-21).
+export const quizKindSchema = z.enum(['chosen', 'practice']);
+export type QuizKind = z.infer<typeof quizKindSchema>;
+
 // The model's answer (SRS 8.3, with excerpt + page instead of only sourcePage). Loose on purpose:
 // the server drops each question that breaks a rule (MCQ without 4 distinct options, a
 // true/false that is not exactly True and False, correctIndex out of range, a page outside the
@@ -89,6 +93,7 @@ export type QuizQuestionDto = z.infer<typeof quizQuestionSchema>;
 
 export const quizSchema = z.object({
   id: z.uuid(),
+  kind: quizKindSchema,
   createdAt: z.string(), // ISO date string
   topics: z.array(z.object({ id: z.uuid(), name: z.string(), documentTitle: z.string() })),
   questions: z.array(quizQuestionSchema),
@@ -98,6 +103,7 @@ export type QuizDto = z.infer<typeof quizSchema>;
 // GET /quizzes: the student's recent quizzes, to finish one or see its score.
 export const quizSummarySchema = z.object({
   id: z.uuid(),
+  kind: quizKindSchema,
   createdAt: z.string(),
   topicNames: z.array(z.string()),
   questionCount: z.number().int(),

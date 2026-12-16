@@ -1,5 +1,15 @@
 import type { QuizGeneration } from 'core';
-import { cleanQuestions, pickQuizExcerpts, questionCount, quizPrompt, type ExcerptForQuiz, type QuizTopic } from './generation.ts';
+import {
+  cleanQuestions,
+  easier,
+  pickPracticeExcerpts,
+  pickQuizExcerpts,
+  questionCount,
+  quizInstructions,
+  quizPrompt,
+  type ExcerptForQuiz,
+  type QuizTopic,
+} from './generation.ts';
 
 const topic = (id: string): QuizTopic => ({ id, name: `Topic ${id}`, summary: `About ${id}.`, documentTitle: 'notes.pdf' });
 const excerpt = (id: string, topicId: string, pageStart: number, pageEnd = pageStart, length = 100): ExcerptForQuiz => ({
@@ -127,5 +137,27 @@ describe('cleanQuestions (NFR-7)', () => {
     const { questions, dropped } = clean([mcq({ prompt: 'What does glycolysis make? [p.3]' }), mcq({ prompt: 'what does glycolysis MAKE?' }), tf(), tf({ prompt: 'Third.' })], undefined, 2);
     expect(questions.map((q) => q.prompt)).toEqual(['What does glycolysis make?', 'Glycolysis needs oxygen.']);
     expect(dropped).toEqual({ duplicate: 1, 'over the limit': 1 });
+  });
+});
+
+describe('practice quizzes (FR-21)', () => {
+  it('goes one difficulty level easier, easy staying easy', () => {
+    expect([easier('hard'), easier('medium'), easier('easy')]).toEqual(['medium', 'easy', 'easy']);
+  });
+
+  it('asks for one difficulty when given, a mix otherwise', () => {
+    expect(quizInstructions(5, 'easy')).toContain('Every question is "easy": recall a fact the excerpt states directly.');
+    expect(quizInstructions(5, 'easy')).not.toContain('Mix difficulties');
+    expect(quizInstructions(10)).toContain('Mix difficulties');
+  });
+
+  it('takes the unused excerpts first, then the least used, within the budget, in document order', () => {
+    const e = (position: number, useCount: number, length = 1000) => ({ text: 'x'.repeat(length), position, useCount });
+    const all = [e(0, 3), e(1, 0), e(2, 1), e(3, 0), e(4, 2)];
+    expect(pickPracticeExcerpts(all, 2_500).map((x) => x.position)).toEqual([1, 3]); // the two unused
+    expect(pickPracticeExcerpts(all, 3_000).map((x) => x.position)).toEqual([1, 2, 3]); // + the least used
+    expect(pickPracticeExcerpts([e(0, 0, 9_000)], 2_500)).toHaveLength(1); // always one
+    // A big unused excerpt that does not fit is skipped for a smaller one that does.
+    expect(pickPracticeExcerpts([e(0, 0, 2_000), e(1, 0, 2_000), e(2, 1, 400)], 2_500).map((x) => x.position)).toEqual([0, 2]);
   });
 });

@@ -115,3 +115,43 @@ Why the locks: without them, two grades at the same moment (a double click, two 
 - 400 for bad grades, unknown time zones and ids that are not UUIDs; 404 for another user's or an unknown card.
 
 `test/quizzes.e2e-spec.ts` now also checks that a right then a wrong answer leave the topic at 0.455 after 2 answers, and that the refused repeat did not count.
+
+## Step 3: practice quizzes for weak topics
+
+### 3.1 What happens
+
+FR-21: when a topic's mastery falls below 0.6, "the system generates 5 new questions from that topic's unused chunks at one difficulty level lower". In this app:
+
+1. An answer (a card review or a quiz answer) leaves its topic weak (below 0.6 after at least 3 answers).
+2. **After** the answer's transaction commits, a job is added to the **`practice` queue** (job id = topic id, so one per topic at a time). Adding it inside the transaction could let the worker start before the answer is saved.
+3. The worker (`PracticeService.make`) looks at the topic as it is now and makes a quiz only if:
+   - the topic is still weak (later answers may have lifted it);
+   - no practice quiz for it is still waiting to be taken (another would only pile up);
+   - none was made in the last 24 hours (each costs about 3,000 model tokens);
+   - the topic has excerpts (a topic with only the student's own cards has no notes to ask about).
+4. The quiz is saved with `quizzes.kind = 'practice'` (migration 0010; the student's own are `'chosen'`). Both kinds go through the same code: `QuizzesService.makeQuiz` (model call, checks, save), so practice questions get every NFR-7 check and the page from their quote.
+
+The worker returns what it decided (`made`, `not weak`, `one waiting`, `made recently`, `no text`, `gone`). BullMQ keeps that as the finished job's `returnvalue`, and the e2e test reads it.
+
+### 3.2 Which excerpts, which difficulty
+
+- **Unused first:** each excerpt is counted by how many questions already cite it (`LEFT JOIN questions ... GROUP BY chunks.id`, `count(questions.id)` is 0 for unused). `pickPracticeExcerpts` takes them least used first while they fit 6,000 characters, then puts them back in document order.
+- **One level lower:** the difficulty of the topic's most recently answered question, one step easier (`easier`: hard to medium, medium to easy, easy stays easy). A topic made weak by card reviews alone has no answered question, so it counts as medium and gets easy questions. The prompt then asks for one level instead of a mix: `Every question is "easy": recall a fact the excerpt states directly.`
+
+### 3.3 Who calls whom
+
+`ReviewService` (card grades) and `QuizzesService.answer` (quiz answers) both need to ask for practice, and the practice worker needs `QuizzesService.makeQuiz`. If one service did all three jobs, `QuizzesService` and the practice service would need each other: a dependency cycle, which Nest refuses (or needs `forwardRef`). So the asking is a separate small service, `PracticeQueue`, with no dependencies of its own:
+
+```
+ReviewService ---> PracticeQueue <--- QuizzesService <--- PracticeService (worker)
+```
+
+`QuizzesModule` exports `PracticeQueue`; `ReviewModule` imports `QuizzesModule`. If Redis is down, `request()` logs a warning and the answer still succeeds: practice is a bonus, the answer is the student's work.
+
+### 3.4 Tests
+
+- Unit (`generation.spec.ts`, 3 more): `easier`, the single-difficulty instruction, unused-first excerpt picking (skipping a big one for a smaller one that fits).
+- e2e (`test/practice.e2e-spec.ts`): 2 wrong answers do not queue anything; the 3rd makes a practice quiz with 1 to 5 questions, all from the topic's own excerpts; another wrong answer gives `one waiting`; after answering it, `made recently`; with the clock a day later, a second quiz.
+- A test-suite lesson: the NFR-7 quiz test counted **every** question in the database before and after. The new practice test deletes questions in parallel (test files run at the same time against one database), so the count could drop. It now counts only its own user's questions. And the practice test waits on a shared queue whose worker takes one job at a time, so it gets 30 s instead of Vitest's default 5 s. The suite then passed 3 runs in a row.
+
+Not yet tried with the real model: that is part of the step 7 checkpoint (today's Groq quota went to the Phase 5 checkpoint).
