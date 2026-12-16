@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { FakeModel, overrideModels, type FakeModelCall } from '@nestjs/ai/testing';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.ts';
+import { Clock } from '../src/common/clock.ts';
 import { configureApp } from '../src/app.setup.ts';
 import { REWRITE_INSTRUCTIONS } from '../src/rag/rewrite.ts';
 
@@ -16,11 +17,29 @@ export async function createTestApp(): Promise<INestApplication<App>> {
   const builder = Test.createTestingModule({ imports: [AppModule] });
   const chat = new FakeModel(fakeChat);
   overrideModels(builder, { default: new FakeModel(fakeTopics), chat, generate: new FakeModel(fakeGenerate) });
+  const clock = new TestClock();
+  builder.overrideProvider(Clock).useValue(clock);
   const app = (await builder.compile()).createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
   chatModels.set(app, chat);
+  clocks.set(app, clock);
   return app;
+}
+
+// The app's clock runs with real time until a test moves it forward ("two simulated days").
+export class TestClock extends Clock {
+  private offsetMs = 0;
+  override now(): Date {
+    return new Date(Date.now() + this.offsetMs);
+  }
+  travel(days: number): void {
+    this.offsetMs += days * 24 * 60 * 60 * 1000;
+  }
+}
+const clocks = new WeakMap<INestApplication<App>, TestClock>();
+export function clockOf(app: INestApplication<App>): TestClock {
+  return clocks.get(app)!;
 }
 
 // The fake `chat` model of an app: tests read `.calls` to see what the model was sent.

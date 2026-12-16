@@ -1,6 +1,6 @@
 // Drizzle table definitions. drizzle-kit reads this file to generate SQL migrations (bun run db:generate).
 import { sql } from 'drizzle-orm';
-import { boolean, customType, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
+import { boolean, check, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid, vector } from 'drizzle-orm/pg-core';
 
 // Postgres's full-text search type: a text reduced to its normalized words ("lexemes") with their
 // positions, e.g. 'The cells respire' -> 'cell':2 'respir':3 ("the" is dropped as a stop word).
@@ -68,9 +68,18 @@ export const topics = pgTable(
     name: text('name').notNull(),
     summary: text('summary').notNull(),
     cardsStatus: cardsStatus('cards_status').notNull().default('none'),
+    // FR-20: how well the student knows this topic, 0 to 1, moved by every quiz answer and card
+    // review (src/review/mastery.ts). Here, not in a table of its own: a topic has one owner.
+    // double precision: an 8-byte float (real is 4 bytes and shows 0.65 as 0.649999976).
+    mastery: doublePrecision('mastery').notNull().default(0.5),
+    answerCount: integer('answer_count').notNull().default(0), // answers that moved it (weak only after 3)
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('topics_document_id_idx').on(t.documentId, t.position)],
+  (t) => [
+    index('topics_document_id_idx').on(t.documentId, t.position),
+    // CHECK: the database itself refuses a value outside the range, whatever code writes it.
+    check('topics_mastery_range', sql`${t.mastery} between 0 and 1`),
+  ],
 );
 
 // A piece of a document's text, about 500 tokens, the unit that search (Phase 4) and card
@@ -224,6 +233,51 @@ export const answers = pgTable(
   (t) => [index('answers_user_id_idx').on(t.userId, t.answeredAt)],
 );
 
+// SM-2 state of a card (FR-19, src/review/sm2.ts): when it is due and how its intervals grow. One
+// row per card, made at its first review: a card with no row is new. The primary key is the card,
+// so a card cannot get two states. user_id is a copy of the owner (as in answers): the review queue
+// asks "this user's cards due before X", and the (user_id, due_at) index answers that directly.
+export const cardReviews = pgTable(
+  'card_reviews',
+  {
+    cardId: uuid('card_id')
+      .primaryKey()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    easeFactor: doublePrecision('ease_factor').notNull(),
+    intervalDays: integer('interval_days').notNull(),
+    repetitions: integer('repetitions').notNull(),
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    lastGrade: integer('last_grade').notNull(),
+    lastReviewedAt: timestamp('last_reviewed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('card_reviews_user_due_idx').on(t.userId, t.dueAt), check('card_reviews_grade_range', sql`${t.lastGrade} between 0 and 5`)],
+);
+
+// Every grade ever given, one row per review. Not in the SRS: card_reviews keeps only the latest
+// state, and the streak and the activity chart (FR-22) need each day the student studied.
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cardId: uuid('card_id')
+      .notNull()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    grade: integer('grade').notNull(), // 0 to 5
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('reviews_user_id_idx').on(t.userId, t.reviewedAt),
+    index('reviews_card_id_idx').on(t.cardId),
+    check('reviews_grade_range', sql`${t.grade} between 0 and 5`),
+  ],
+);
+
 // Row types inferred from the tables, e.g. User = { id, email, passwordHash, createdAt }.
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
@@ -233,3 +287,4 @@ export type Card = typeof cards.$inferSelect;
 export type Quiz = typeof quizzes.$inferSelect;
 export type Question = typeof questions.$inferSelect;
 export type Answer = typeof answers.$inferSelect;
+export type CardReview = typeof cardReviews.$inferSelect;

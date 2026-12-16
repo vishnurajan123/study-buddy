@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
 import { CardsModule } from './cards/cards.module.ts';
+import { ClockModule } from './common/clock.ts';
 import { QuizzesModule } from './quizzes/quizzes.module.ts';
 import { DocumentsModule } from './documents/documents.module.ts';
 import { QueueModule } from './queue/queue.module.ts';
@@ -22,6 +23,7 @@ import { UsersModule } from './users/users.module.ts';
     // Loads server/.env into process.env and the injectable ConfigService.
     ConfigModule.forRoot({ isGlobal: true }),
     DbModule, // database connection (global)
+    ClockModule, // the current time, replaceable in tests (global)
     UsersModule,
     AuthModule, // also installs the global auth guard
     // File storage (global): uploaded documents live on the local disk under STORAGE_DIR
