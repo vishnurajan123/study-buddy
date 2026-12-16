@@ -111,6 +111,11 @@ describe('Practice quizzes (e2e)', () => {
     for (const q of practice!.questions) {
       await api().post(`/quizzes/${practice!.id}/answers`, { questionId: q.id, chosenIndex: q.options.length - 1 }).expect(201);
     }
+    // Those wrong answers queued a job too: let it finish first. Calling make() below while the job
+    // runs would be two checks at once, both seeing no quiz waiting. In the app only the queue
+    // calls make(), and BullMQ never runs two jobs with the same id (the topic id) at once.
+    // (A job that ran while the answers were still coming in says 'one waiting'.)
+    expect(['made recently', 'one waiting']).toContain(await jobOutcome(topic.id));
     const practiceService = app.get(PracticeService);
     expect(await practiceService.make(topic.id)).toBe('made recently');
     // ...and a new one a day later.

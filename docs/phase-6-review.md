@@ -155,3 +155,78 @@ ReviewService ---> PracticeQueue <--- QuizzesService <--- PracticeService (worke
 - A test-suite lesson: the NFR-7 quiz test counted **every** question in the database before and after. The new practice test deletes questions in parallel (test files run at the same time against one database), so the count could drop. It now counts only its own user's questions. And the practice test waits on a shared queue whose worker takes one job at a time, so it gets 30 s instead of Vitest's default 5 s. The suite then passed 3 runs in a row.
 
 Not yet tried with the real model: that is part of the step 7 checkpoint (today's Groq quota went to the Phase 5 checkpoint).
+
+## Step 4: the dashboard API
+
+### 4.1 What you get
+
+`GET /api/dashboard?tz=Asia/Kolkata` returns everything the Today page needs in one request (`core/src/dashboard.ts`):
+
+| Field | What it is |
+| --- | --- |
+| `today` | The student's date, `2026-12-16` |
+| `review` | `{ due, new, extra }`: the counts of today's queue |
+| `streak` | `{ days, studiedToday }`: days in a row with a review or a quiz answer |
+| `activity` | The last 14 days, oldest first: reviews and quiz answers per day |
+| `topics` | Mastery per topic (FR-20), with `answerCount` and `weak` |
+| `practiceQuizzes` | Practice quizzes not finished yet (FR-21) |
+
+The review counts come from `ReviewService.queue` itself, not from a second set of `count(*)` queries. Two copies of the queue's rules could drift apart, and then the page would promise 12 cards and show 10.
+
+### 4.2 SQL that groups
+
+**Activity per day** (`DashboardService.activeDays`):
+
+```sql
+select day::text, sum(is_review)::int as reviews, sum(is_answer)::int as answers
+from (
+  select (reviewed_at at time zone $tz)::date as day, 1 as is_review, 0 as is_answer
+    from reviews where user_id = $user and reviewed_at >= $since
+  union all
+  select (answered_at at time zone $tz)::date, 0, 1
+    from answers where user_id = $user and answered_at >= $since
+) events
+group by day
+```
+
+- `UNION ALL` stacks the rows of two queries into one list (`UNION` without `ALL` would also remove duplicates, which costs a sort and would merge two reviews in the same second).
+- `AT TIME ZONE ... ::date` gives each event the student's calendar date, so a review at 01:00 in India counts on the Indian day.
+- `GROUP BY day` makes one row per date; `sum()` counts each kind.
+
+Days are then just labels (`'2026-12-16'`): `src/dashboard/days.ts` counts the streak and lists the last 14 days with plain date arithmetic, unit-tested (month ends, leap days, a missed day). A streak still counts yesterday's run while today is not over (`studiedToday: false`), so opening the app in the morning does not show 0.
+
+**Practice quizzes not finished** use `HAVING`:
+
+```sql
+... group by quizzes.id
+having count(answers.id) < count(questions.id)
+```
+
+`WHERE` filters rows before they are grouped; it cannot say "fewer answers than questions", because those counts only exist per group. `HAVING` filters the groups.
+
+### 4.3 Why a query is slow: EXPLAIN ANALYZE
+
+`EXPLAIN ANALYZE <query>` runs the query and shows the **plan** Postgres chose: which table it read and how (`Seq Scan` = every row; `Index Scan` / `Bitmap Index Scan` = jump to the matching rows through an index), how many rows each step produced and removed, and the time. Our dev data is too small to show a difference (with 30 rows, reading everything is fastest), so `docs/sql/explain-review.sql` makes 200 users with 200,000 reviews and one heavy user with 4,000 cards inside a transaction, compares plans, and rolls everything back. Run it yourself:
+
+```
+docker exec -i studybuddy-postgres psql -U studybuddy -d studybuddy -q < docs/sql/explain-review.sql
+```
+
+Measured (2026-12-16):
+
+| Query | Plan | Time |
+| --- | --- | --- |
+| A. one user's reviews of the last year, with index `reviews(user_id, reviewed_at)` | Bitmap Index Scan, 1,000 rows | 0.58 ms |
+| B. the same with the index dropped | Parallel Seq Scan, 199,000 rows removed by the filter | 12.7 ms |
+| C. due cards, owner checked only through `documents.user_id` | Seq Scan on `card_reviews`, 7,989 rows removed | 1.9 ms |
+| D. due cards, also `card_reviews.user_id = $user` | Bitmap Index Scan on `card_reviews_user_due_idx`, 59 rows | 1.0 ms |
+
+- A vs B: without the index, Postgres reads all 200,000 reviews to keep 1,000. That cost grows with every review anyone makes; the index makes it depend only on this user's rows.
+- C vs D: this is why step 2 repeats the owner check on `card_reviews`. Without it, Postgres cannot use the `(user_id, due_at)` index, because the user id is only known through the join.
+- A trap found on the way: the first version of the script passed the user id as a subquery (`user_id = (select id from users where ...)`). The planner could not see the value, guessed, and C and D got the same plan. The app sends the id as a value, so the script now does too (`\gset`). When testing a plan, give it the same kind of input the app gives.
+
+### 4.4 Tests
+
+- Unit (`days.spec.ts`, 5): date arithmetic across months, a leap day and a summer-time day; the last n days; streaks with today done, today not yet, a missed day, none.
+- e2e (`test/dashboard.e2e-spec.ts`, 4): an empty dashboard; `today` in UTC+14 and UTC-11 (always different dates) and a 400 for an unknown zone, 401 without a token; over three simulated days: new -> due counts, streak 1, then 1 (not yet today), 2, then 0 after a missed day, activity per day, mastery per topic; a practice quiz listed until all its questions are answered, and quiz answers counted as activity.
+- One more race, in the practice test this time: the test called `PracticeService.make()` directly while a queued job for the same topic might run in parallel, and both made a quiz (3 instead of 2). In the app only the queue calls `make()`, and BullMQ never runs two jobs with the same id (the topic id) at once, so the test now waits for the job before calling it. The suite passed 3 runs in a row (74 tests).

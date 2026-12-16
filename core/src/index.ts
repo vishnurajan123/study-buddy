@@ -128,3 +128,13 @@ export {
   type TopicDto,
   type TopicGrouping,
 } from './topics.ts';
+export {
+  dashboardQuerySchema,
+  dashboardSchema,
+  practiceQuizSummarySchema,
+  topicProgressSchema,
+  type DashboardDto,
+  type DashboardQuery,
+  type PracticeQuizSummaryDto,
+  type TopicProgressDto,
+} from './dashboard.ts';

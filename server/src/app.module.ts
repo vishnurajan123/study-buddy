@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
 import { CardsModule } from './cards/cards.module.ts';
+import { DashboardModule } from './dashboard/dashboard.module.ts';
 import { ClockModule } from './common/clock.ts';
 import { QuizzesModule } from './quizzes/quizzes.module.ts';
 import { DocumentsModule } from './documents/documents.module.ts';
@@ -45,6 +46,7 @@ import { UsersModule } from './users/users.module.ts';
     CardsModule, // flashcards: the API, the "cards" queue and its worker (Phase 5)
     QuizzesModule, // quizzes: made in the request, graded one answer at a time (Phase 5)
     ReviewModule, // spaced review: today's queue, grades, mastery (Phase 6)
+    DashboardModule, // the Today page: review counts, streak, activity, mastery (Phase 6)
   ],
   controllers: [AppController],
   providers: [

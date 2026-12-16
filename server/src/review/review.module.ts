@@ -9,5 +9,6 @@ import { ReviewService } from './review.service.ts';
   imports: [QuizzesModule],
   controllers: [ReviewController],
   providers: [ReviewService],
+  exports: [ReviewService], // the dashboard shows the queue's counts
 })
 export class ReviewModule {}

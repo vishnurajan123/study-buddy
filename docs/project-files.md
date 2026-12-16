@@ -37,6 +37,7 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `README.md` | How to set up and run the project, for humans | Yes, as things change |
 | `CLAUDE.md` | Project notes Claude reads at the start of each session | Yes, as things change |
 | `docs/project-files.md` | This file | When files are added or removed |
+| `docs/sql/explain-review.sql` | A rerunnable EXPLAIN ANALYZE demo for Phase 6: generates 200,000 reviews in a transaction, compares query plans with and without the indexes, rolls back | No |
 | `Study-Buddy-SRS-and-Implementation-Plan.md` | Your spec and 12-week plan | Yours |
 
 ## 3. `core/`: shared code
@@ -51,6 +52,7 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `core/src/chat.ts` | Phase 4 (asking your notes): `chunkSourceSchema` (the text behind a citation), `chatRequestSchema` (body of `POST /api/chat`), `chatSourceSchema`, `notInNotesSchema`, `NOT_IN_NOTES_ANSWER`, `parseCitations()` (finds the [p.N] tags in an answer; used by server and client), `claimBefore()` + `sourceForCitation()` (which excerpt a tag opens when several cover the same page) |
 | `core/src/cards.ts` | Phase 5 flashcards: `cardGenerationSchema` (what the language model must answer; loose on purpose, the server drops bad cards), `cardSchema` (a card as the API returns it), `createCardSchema` / `updateCardSchema` (what the student sends), limits |
 | `core/src/review.ts` | Phase 6 spaced review: the grade buttons (`REVIEW_GRADES`), `timeZoneSchema`, the queue and the result of grading a card |
+| `core/src/dashboard.ts` | Phase 6 Today page data: `dashboardSchema` (review counts, streak, activity, mastery per topic, practice quizzes) |
 | `core/src/quizzes.ts` | Phase 5 quizzes: `quizGenerationSchema` (the model's answer), `createQuizSchema`, `submitAnswerSchema`, `quizSchema` / `quizQuestionSchema` (questions arrive without their right answer), `answerResultSchema` (what answering reveals) |
 | `core/src/documents.ts` | Documents: limits (`DOCUMENT_MAX_BYTES` 20 MB, `PASTE_MAX_CHARS`), allowed extensions, `documentSchema` (a document as the API returns it), `pasteNotesSchema`, `renameDocumentSchema`, `uploadFieldsSchema`, `documentIdSchema` |
 
@@ -121,6 +123,7 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | `src/review/sm2.ts`, `mastery.ts` | Spaced review (Phase 6): when a card comes back (SM-2) and the mastery score per topic, as pure functions tested in `sm2.spec.ts` and `mastery.spec.ts`. Walkthrough: [phase-6-review.md](phase-6-review.md) |
 | `src/review/review.module.ts`, `review.controller.ts`, `review.service.ts` | `/api/review`: today's queue (due, new, extra for weak topics) and grading a card (SM-2 state, history, mastery in one transaction) |
 | `src/quizzes/practice.queue.ts`, `practice.service.ts`, `practice.processor.ts` | Practice quizzes for weak topics (FR-21): the "practice" queue, the worker that decides whether a 5-question practice quiz is due and makes it |
+| `src/dashboard/` | `/api/dashboard` for the Today page (FR-22): review counts, streak, 14 days of activity, mastery per topic, practice quizzes waiting. `days.ts` counts days and streaks, tested in `days.spec.ts` |
 | `src/review/topic-mastery.ts`, `day.ts` | `recordAnswer`: moves a topic's mastery after any answer, with the row locked (used by reviews and quizzes); `dayBounds`: where the student's day starts and ends in their time zone |
 | `src/common/clock.ts` | `Clock`: the current time as a service, so tests can move it forward a day (`TestClock` in `test/create-app.ts`) |
 | `src/generation/locate-quote.ts` | Shared by cards and quizzes: finds the model's quote in its excerpt (ignoring case, spacing, dash styles; most of the quote must be word for word) and takes the page from where it sits. A quote that is not there drops the card or question. Tested in `locate-quote.spec.ts`. Walkthrough: [phase-5-cards-quizzes.md](phase-5-cards-quizzes.md) step 6 |
@@ -149,6 +152,7 @@ Full walkthrough of Phase 1 (how a request flows through the guard, pipe, contro
 | `test/fixtures/make-pdf.ts` | Builds small valid PDFs in code for tests (one page per list of lines; an empty list = a scanned page) |
 | `test/quizzes.e2e-spec.ts` | End-to-end quiz tests: only checked questions saved, no answers before answering, grading once, 503 with nothing saved when the model fails, other users get 404 |
 | `test/practice.e2e-spec.ts` | End-to-end practice quiz tests: wrong answers make a topic weak, the worker makes one practice quiz, not two at once, not twice in 24 hours |
+| `test/dashboard.e2e-spec.ts` | End-to-end dashboard tests over simulated days: the student's date in different time zones, queue counts, streak, activity, practice quizzes |
 | `test/review.e2e-spec.ts` | End-to-end review tests with a clock moved forward a day: the local day, the queue (new, due, extra), SM-2 intervals, the 20-new-cards limit, mastery, two grades at once, bad input |
 | `test/cards.e2e-spec.ts` | End-to-end flashcard tests: the card job with the fake model, bad cards dropped, malformed answers retried once and never saved, the cards API, other users get 404 |
 | `test/ingestion.e2e-spec.ts` | End-to-end processing tests (needs Postgres and Redis): upload, wait for the worker, check status, pages, empty pages, chunks and their embeddings; recovery |
