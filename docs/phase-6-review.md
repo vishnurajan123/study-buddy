@@ -58,3 +58,60 @@ Spaced review depends on time: "due in 6 days", "studied yesterday". Code that c
 - Unit: `sm2.spec.ts` (intervals 1, 6, 15, 38; ease changes per grade; the ease used for the interval; forgetting; the 1.3 floor; bad grades refused) and `mastery.spec.ts` (the 30% step, order matters, bounds, weak only after 3 answers). 144 in all.
 - e2e: 60, unchanged (nothing uses the new tables yet).
 - The migration applied; the CHECK constraint refuses a mastery of 1.5.
+
+## Step 2: the review API
+
+### 2.1 What you get
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/review/queue?tz=Asia/Kolkata` | Today's cards: **due** ones first, then up to 20 **new** ones, then **extra** ones from weak topics. Each card says which (`reason`), with its topic and document. Reported cards are left out. |
+| `POST /api/review/:cardId` `{ grade }` | Records a grade from 0 to 5 (201). Returns the next interval, the due date and the topic's new mastery. |
+
+Quiz answers (`POST /api/quizzes/:id/answers`) now move mastery too. Schemas: `core/src/review.ts` (`REVIEW_GRADES` maps the buttons Forgot/Hard/Good/Easy to 1/3/4/5).
+
+### 2.2 "Today" depends on where you are
+
+A card due "tomorrow" should show up all of tomorrow, from the student's midnight. The server runs in UTC, so in India its day would end at 5:30 in the morning. So the client sends its time zone (`?tz=`, the IANA name the browser gives: `Intl.DateTimeFormat().resolvedOptions().timeZone`), and Postgres works out where the day starts and ends (`src/review/day.ts`):
+
+```sql
+date_trunc('day', now AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+```
+
+The first `AT TIME ZONE` turns a moment into the wall-clock time in India; `date_trunc` cuts it to midnight; the second turns that midnight back into a moment. Postgres knows every zone's rules, summer time included: the test checks that 29 March 2026 in London is 23 hours long. An unknown zone is a 400 (`timeZoneSchema` asks `Intl` whether it knows the name).
+
+### 2.3 The queue in three parts
+
+- **Due:** `card_reviews.due_at` before the end of today, oldest first (at most 200).
+- **New:** cards with no `card_reviews` row (a LEFT JOIN that finds nothing), in the order of the notes. At most 20 a day, counting cards whose first review was today: each new card brings reviews on the following days, so a student who adds 200 cards is not handed 200 at once.
+- **Extra (FR-21):** for each weak topic (mastery below 0.6 after 3 answers), weakest first, `ceil(10 * (1 - mastery))` more of its cards: 7 at 0.3, 5 at 0.5. Due-soonest first, and never a card already reviewed today, or the same extras would return each time the queue is opened.
+
+An extra card is graded like any other: SM-2 moves it, so a forgotten one comes back tomorrow. That is how a weak topic's cards "come back more often".
+
+### 2.4 One grade, one transaction
+
+`POST /review/:cardId` does four things, all or nothing (`db.transaction`):
+
+1. Find the card if it is the user's, and lock its row (`FOR UPDATE OF cards`).
+2. Read its SM-2 state (or `NEW_CARD`), run `sm2()`, and **upsert** the state: `INSERT ... ON CONFLICT (card_id) DO UPDATE`, one statement for the first review and every later one.
+3. Add a row to `reviews` (the history).
+4. Move the topic's mastery (`recordAnswer`, `src/review/topic-mastery.ts`), which locks the topic row.
+
+Why the locks: without them, two grades at the same moment (a double click, two tabs) would both read the same state and both write their own result, so one would be lost. This is a **lost update**. With the lock, the second waits and builds on the first. The e2e test sends two grades at once and expects 2 repetitions and an answer count of 2.
+
+`recordAnswer` keeps the formula in TypeScript (`mastery.ts`) and locks the row, instead of `UPDATE topics SET mastery = 0.7 * mastery + 0.3` in SQL. The SQL version would also be safe, but the formula would then live in two places.
+
+### 2.5 Tests
+
+`test/review.e2e-spec.ts` (8), with the fake clock moved forward a day where needed:
+
+- day bounds in India, UTC and London on its 23-hour day;
+- a new user's queue: new cards in order, reported and other users' cards left out;
+- Good, Good: 1 day, then 6; the card leaves today's queue and is `due` the next day; two history rows;
+- Good, Good, Forgot: back to 1 day, ease 1.96, mastery 0.5285 and weak;
+- at most 20 new cards a day, more the next day;
+- a weak topic at 0.3 gets exactly 7 extra cards, a strong one none; a reviewed extra is not offered again today;
+- two grades at once: none lost;
+- 400 for bad grades, unknown time zones and ids that are not UUIDs; 404 for another user's or an unknown card.
+
+`test/quizzes.e2e-spec.ts` now also checks that a right then a wrong answer leave the topic at 0.455 after 2 answers, and that the refused repeat did not count.

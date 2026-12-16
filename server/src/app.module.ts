@@ -15,6 +15,7 @@ import { DocumentsModule } from './documents/documents.module.ts';
 import { QueueModule } from './queue/queue.module.ts';
 import { LlmModule } from './llm/llm.module.ts';
 import { RagModule } from './rag/rag.module.ts';
+import { ReviewModule } from './review/review.module.ts';
 import { UsersModule } from './users/users.module.ts';
 
 // The root module: Nest starts here and builds everything these imports need.
@@ -43,6 +44,7 @@ import { UsersModule } from './users/users.module.ts';
     RagModule, // search over the user's chunks, the source text of citations (Phase 4)
     CardsModule, // flashcards: the API, the "cards" queue and its worker (Phase 5)
     QuizzesModule, // quizzes: made in the request, graded one answer at a time (Phase 5)
+    ReviewModule, // spaced review: today's queue, grades, mastery (Phase 6)
   ],
   controllers: [AppController],
   providers: [

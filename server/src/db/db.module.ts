@@ -6,6 +6,8 @@ import * as schema from './schema.ts';
 
 // The type of the injected database client. Knowing the schema lets Drizzle type every query.
 export type Database = NodePgDatabase<typeof schema>;
+// The client inside db.transaction(async (tx) => ...): same queries, all in one transaction.
+export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 // Opens one connection pool for the whole app. DrizzleModule registers it globally:
 // any service can ask for it with @InjectDrizzle(), no need to import this module again.

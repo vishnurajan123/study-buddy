@@ -3,9 +3,11 @@ import { InjectDrizzle } from '@nestjs/drizzle';
 import { AiOutputError, AiService } from '@nestjs/ai';
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { quizGenerationSchema, type AnswerResult, type QuizDto, type QuizGeneration, type QuizSummaryDto, type SubmitAnswerInput } from 'core';
+import { Clock } from '../common/clock.ts';
 import type { Database } from '../db/db.module.ts';
 import { answers, chunks, documents, questions, quizzes, topics, type Answer, type Question } from '../db/schema.ts';
 import { GENERATE_MAX_OUTPUT_TOKENS } from '../llm/llm.models.ts';
+import { recordAnswer } from '../review/topic-mastery.ts';
 import { cleanQuestions, pickQuizExcerpts, questionCount, quizInstructions, quizPrompt } from './generation.ts';
 
 // Next's proxy (client/src/proxy.ts) gives up on a forwarded request after 30 s. A quiz is made
@@ -29,6 +31,7 @@ export class QuizzesService {
   constructor(
     @InjectDrizzle() private readonly db: Database,
     private readonly ai: AiService,
+    private readonly clock: Clock,
   ) {}
 
   // FR-17: the chosen topics' excerpts -> one model call (model 'generate': Groq first) -> every
@@ -157,11 +160,22 @@ export class QuizzesService {
     if (input.chosenIndex >= question.options.length) throw new BadRequestException('There is no such option.');
 
     // answers.question_id is unique: a second answer (another tab, a double click) inserts nothing.
-    const [saved] = await this.db
-      .insert(answers)
-      .values({ questionId: question.id, userId, chosenIndex: input.chosenIndex, isCorrect: input.chosenIndex === question.correctIndex })
-      .onConflictDoNothing({ target: answers.questionId })
-      .returning();
+    // Phase 6: the answer also moves its topic's mastery (FR-20), in the same transaction.
+    const saved = await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(answers)
+        .values({
+          questionId: question.id,
+          userId,
+          chosenIndex: input.chosenIndex,
+          isCorrect: input.chosenIndex === question.correctIndex,
+          answeredAt: this.clock.now(), // the Clock, so streaks and "today" can be tested
+        })
+        .onConflictDoNothing({ target: answers.questionId })
+        .returning();
+      if (row) await recordAnswer(tx, question.topicId, row.isCorrect);
+      return row;
+    });
     if (!saved) throw new ConflictException('This question has already been answered.');
     return toAnswerResult(question, saved);
   }

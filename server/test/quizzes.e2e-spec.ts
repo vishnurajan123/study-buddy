@@ -7,7 +7,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { answerResultSchema, authResponseSchema, documentDetailSchema, documentSchema, quizListSchema, quizSchema, type TopicDto } from 'core';
 import type { Database } from '../src/db/db.module.ts';
-import { chunks, documents, questions, users } from '../src/db/schema.ts';
+import { chunks, documents, questions, users, topics as topicsTable } from '../src/db/schema.ts';
 import { BROKEN_JSON_MARKER, FAIL_GENERATE_MARKER, MALFORMED_ALWAYS_MARKER, MALFORMED_ONCE_MARKER, createTestApp } from './create-app.ts';
 import { makePdf } from './fixtures/make-pdf.ts';
 
@@ -133,6 +133,11 @@ describe('Quizzes (e2e)', () => {
       correctCount: 1,
       topicNames: [topics[0]!.name],
     });
+
+    // Phase 6: each answer moved the topic's mastery (FR-20): right 0.5 -> 0.65, wrong -> 0.455.
+    // The refused second answer did not count.
+    const [topic] = await db.select().from(topicsTable).where(eq(topicsTable.id, topics[0]!.id));
+    expect(topic).toMatchObject({ mastery: 0.455, answerCount: 2 });
   });
 
   it('asks again once after a wrong shape; a wrong shape twice, broken JSON or a failed model is 503 with nothing saved (NFR-7)', async () => {
