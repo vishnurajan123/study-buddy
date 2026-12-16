@@ -1,16 +1,16 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
-import { TodayEmpty } from '@/components/home/today-empty';
+import { TodayView } from '@/components/home/today-view';
 import { UserGreeting } from '@/components/home/user-greeting';
 import { PageContainer } from '@/components/layout/page-container';
 import { buttonClasses } from '@/components/ui/button';
 
 export const metadata: Metadata = { title: 'Today' };
 
-// Today (/), the dashboard. Layout from the Figma "01 Today" screen: greeting header with
-// "Upload notes" on the right, then the review hero. There is nothing to review until documents
-// can be uploaded (Phase 3), so the hero shows an empty state instead of "12 cards due today".
+// Today (/), the dashboard (Phase 6, FR-22). Layout from the Figma "01 Today" screen: greeting
+// header with "Upload notes" on the right, then TodayView (review hero, topic mastery, streak,
+// last quiz, documents). TodayView reads in the browser: "today" depends on the student's time zone.
 export default function TodayPage() {
   return (
     <PageContainer>
@@ -22,7 +22,7 @@ export default function TodayPage() {
           Upload notes
         </Link>
       </header>
-      <TodayEmpty />
+      <TodayView />
     </PageContainer>
   );
 }

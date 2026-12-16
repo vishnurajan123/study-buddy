@@ -280,3 +280,41 @@ Lesson: when two systems check the same value, check it against the one that wil
 
 - e2e: 74 pass (the time zone cases added to `review.e2e-spec.ts` and `dashboard.e2e-spec.ts`); unit 152.
 - Browser (headless Edge, real API, no model calls), 22/22: an empty user sees "Nothing to review" and the Review link is current; 7 cards, the due one first and tagged Due; buttons disabled and key 1 ignored before the answer shows; 375 px: 2 x 2 grid, no key chips, nothing wider than the screen; an edit shows at once; Space/1/4/click all grade; a reported card is skipped; summary counts 4/1/0/1, Glycolysis weak; "Review 1 more card" brings the extra card (tagged Extra practice); then "Done for today". In the database: grades 1,1,1,1,3,4,5, 7 card states, the report and the edit saved, mastery Glycolysis 0.3841 after 5 answers and Osmosis 0.755 after 2; a reload shows nothing left today.
+
+## Step 6: the Today page
+
+### 6.1 What you get
+
+`/` (Today) is laid out like the Figma "01 Today" screen (FR-22):
+
+| Part | Shows | Data from |
+| --- | --- | --- |
+| Review hero (navy) | "3 cards to review today", about how long (40 s a card, from Figma's own "12 cards, about 8 minutes"), which weak topic the extra cards are for; Start review, Take a quiz; the first card on the card stack | `GET /dashboard` counts, `GET /review/queue` for the card |
+| Topic mastery | A bar per topic of one document (picker when there are several), "Needs work" on weak topics, "Not studied" before any answer, a callout for weak topics with a button to the waiting practice quiz | dashboard `topics`, `practiceQuizzes` |
+| Daily streak | Days in a row, a message, the last 14 days as squares (not in Figma; FR-22 asks for it) | dashboard `streak`, `activity` |
+| Last quiz | The newest quiz: score or progress, Open/Continue | `GET /quizzes` (same cache as the Quizzes page) |
+| Your documents | The 3 newest with status badges | `GET /documents` (same cache as the Documents page) |
+
+With nothing uploaded, the page keeps its one clear next step (upload). With nothing due, the hero says "All done for today" (you reviewed today) or "Nothing to review today".
+
+Mastery starts at 50% before any answer; a half-full bar for a topic you never studied would say something false, so such topics show "Not studied" and an empty bar.
+
+### 6.2 Loading the review queue early
+
+The hero's card stack shows the first card of the actual queue. That costs a second request, which also pays for itself: the queue is then in TanStack Query's cache, and "Start review" opens `/review` on card 1 with no loading state (the browser test checks this). The dashboard's counts and the queue come from the same server function (`ReviewService.queue`), so the hero's "3 cards" and the session's "Card 1 of 3" agree.
+
+### 6.3 Keeping the numbers fresh: `markProgressOld`
+
+A grade, a quiz answer and any card change all make the dashboard and the review queue out of date. They all call `hooks/mutations/mark-progress-old.ts`, which invalidates both with `refetchType: 'none'`: marked old, not fetched now (a review session must not refetch after every card). Whatever screen shows them next fetches them when it mounts.
+
+Found in the browser test: Next 16 with `cacheComponents` keeps a page you leave alive in a hidden React `<Activity>`; coming back shows it again **with its state** (the document picker kept the document chosen before). Its queries still refresh when it shows again: effects stop while hidden and start again when visible, so the stale dashboard is fetched on return.
+
+### 6.4 Small design-system additions
+
+- `CardStack` takes an optional `preview` (topic, label, question, page). The default is still Figma's sample card (auth screens, the empty Today page, where it is an illustration); `null` shows only the ruled lines while the queue loads. A long question stops after three lines (`line-clamp-3`).
+- `Button` variant `inverse-outline`: the second button on a dark panel, beside the white `inverse` one.
+- The two columns use `items-start`: a CSS grid stretches every item to the row's height by default, which left the mastery panel with a large empty bottom.
+
+### 6.5 Tests
+
+Browser (headless Edge, real API, no model calls), 20/20: no documents -> the upload empty state; hero "3 cards to review today", "About 2 minutes", "1 of them is extra practice for Glycolysis"; the stack shows the first queued card ("Card 1 of 3"); Biology opens first (it holds the weak topic): "Glycolysis 30% Needs work", "Osmosis Not studied"; the callout links to the waiting practice quiz; the picker switches to Chemistry ("Acids 85%"); streak 2 with the two days before today filled; last quiz "0/2 answered, practice on Glycolysis"; both documents Ready with pages and topics; nothing wider than 375 px; Start review opens /review on card 1 at once; after grading all three, Today (by the sidebar, no reload) says "All done for today", streak 3 including today, Glycolysis 66% (no longer weak), Osmosis 65%, no callout.

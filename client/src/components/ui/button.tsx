@@ -1,12 +1,14 @@
 import type { ComponentProps } from 'react';
 
 // Figma component "Button". Its description: Primary = one per view; Secondary for
-// alternatives; Ghost for low-emphasis. `inverse` is the white button on dark panels.
+// alternatives; Ghost for low-emphasis. `inverse` is the white button on dark panels, and
+// `inverse-outline` the secondary one beside it.
 const VARIANTS = {
   primary: 'bg-pen text-white hover:bg-pen/90',
   secondary: 'border border-line-strong bg-card text-ink hover:bg-sunken',
   ghost: 'text-pen hover:bg-pen-soft',
   inverse: 'bg-card text-ink hover:bg-paper',
+  'inverse-outline': 'border border-white/35 text-white hover:bg-white/10', // the second button on a dark panel
   danger: 'bg-mark-red text-white hover:bg-mark-red/90', // destructive actions (Delete)
 } as const;
 
