@@ -13,6 +13,7 @@ import { useSubmitReview } from '@/hooks/mutations/use-submit-review';
 import { useReviewQueue } from '@/hooks/queries/use-review-queue';
 import { getErrorMessage } from '@/services/api';
 import { GRADE_BUTTONS, GradeButtons } from './grade-buttons';
+import { LoadError } from '@/components/shared/load-error';
 
 // /review: today's spaced review (FR-19). Layout from the Figma "Review session" screen: progress
 // on top, the card on a stack, the four grade buttons below, a key hint at the bottom.
@@ -26,7 +27,7 @@ export function ReviewSession() {
   // Only the first read decides between loading, error and the session: later reads (when a round
   // ends, or when the window gets focus again) must not swap a running session for something else.
   if (!queue.data) {
-    if (queue.isError) return <FormAlert>{getErrorMessage(queue.error)}</FormAlert>;
+    if (queue.isError) return <LoadError error={queue.error} onRetry={queue.refetch} what="today's cards" />;
     return <div className="mx-auto h-[440px] w-full max-w-[760px] animate-pulse rounded-[14px] bg-sunken" aria-label="Loading today's cards" />;
   }
   // key = round: a new round is a fresh component, so all of its state starts over.

@@ -1,10 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { ChatSource, DocumentDto } from 'core';
-import { FormAlert } from '@/components/ui/form-alert';
 import { MaskIcon } from '@/components/ui/mask-icon';
 import { useChunk } from '@/hooks/queries/use-chunk';
 import { toParagraphs } from '@/lib/to-paragraphs';
-import { getErrorMessage } from '@/services/api';
+import { LoadError } from '@/components/shared/load-error';
 
 // Figma "Source panel" (FR-10): the exact text a citation came from. Tabs switch between the
 // excerpts the answer cites. Wide screens: a column on the right. Phones: it covers the screen.
@@ -95,7 +94,7 @@ export function SourcePanel({ sources, activeId, documents, onSelect, onClose }:
         {chunk.isPending ? (
           <p className="text-body-sm text-ink-secondary">Loading the text…</p>
         ) : chunk.isError ? (
-          <FormAlert>{getErrorMessage(chunk.error)}</FormAlert>
+          <LoadError error={chunk.error} onRetry={chunk.refetch} what="the text" />
         ) : (
           <div className="flex flex-col gap-3.5 font-notes text-notes text-ink">
             {toParagraphs(chunk.data.text).map((paragraph, i) => (

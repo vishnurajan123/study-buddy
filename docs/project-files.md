@@ -195,6 +195,10 @@ Two Next.js ideas first:
 | --- | --- |
 | `src/app/layout.tsx` | The shell around every page: `<html>`, `<body>`, the three fonts (Bricolage Grotesque, Figtree, and Source Serif 4 for text from your notes), the page title template. Wraps every page in `<QueryProvider>`. Like a root `_layout.tsx` in Expo Router |
 | `src/app/(app)/layout.tsx` | Shared layout of every logged-in page: the sidebar on the left, the page on the right (pages add their own padding with `PageContainer`). `(app)` is a route group like `(auth)`. It stays mounted while you move between its pages, like a tab navigator |
+| `src/app/(app)/loading.tsx` | Grey placeholder blocks shown at once when you move to another logged-in page, while that page arrives (Next wraps each page in `<Suspense>` with this as the fallback) |
+| `src/app/(app)/error.tsx` | Safety net when a logged-in page crashes while rendering (a bug): a message and Try again, with the sidebar still there. A React error boundary around every page of `(app)` |
+| `src/app/not-found.tsx` | The page for a URL that matches nothing: "This page does not exist" and a link to Today, without the sidebar |
+| `src/app/global-error.tsx` | Last safety net, for an error in the root layout itself: replaces the whole document, so it has its own `<html>`, `<body>` and styles |
 | `src/app/(app)/page.tsx` | Today (`/`): greeting, "Upload notes", and the empty review panel |
 | `src/app/(app)/documents/page.tsx` | Documents (`/documents`): header, drop zone, privacy note, empty table. Upload, paste, rename, delete; statuses update by themselves while processing |
 | `src/app/(app)/ask/page.tsx` | Ask your notes (`/ask`): renders `AskChat`. Walkthrough: [phase-4-chat.md](phase-4-chat.md) step 3 |
@@ -220,10 +224,12 @@ Two Next.js ideas first:
 | `src/app/(app)/quizzes/page.tsx`, `quizzes/[id]/page.tsx` | Quizzes (`/quizzes`: make one, recent ones) and one quiz (`/quizzes/<id>`). Walkthrough: [phase-5-cards-quizzes.md](phase-5-cards-quizzes.md) step 5 |
 | `src/components/quizzes/` | `new-quiz.tsx` (choose a document and up to 5 topics), `recent-quizzes.tsx`, `quiz-view.tsx` (header with score and question dots, one question at a time), `question-card.tsx` (options, instant grade, explanation with page tag), `quiz-score.tsx` (the end: score per topic) |
 | `src/components/shared/source-dialog.tsx` | `SourceDialog`: the excerpt behind a p.N tag on a card or a quiz question |
+| `src/components/shared/load-error.tsx` | `LoadError`: what a page shows when a read fails. 404/400 for an id in the URL = "not found" with a link back; anything else = the message and Try again (reruns the query) |
+| `src/components/shared/not-found-panel.tsx` | `NotFoundPanel`: the "Not found" card with one link out, used by `not-found.tsx` and `LoadError` |
 | `src/components/topics/` | Topic page and study mode: `topic-view.tsx` (header with "Quiz me", Make cards, the "Making cards…" panel), `card-list.tsx` (cards with Edit, Report, Delete), `card-form-dialog.tsx` (add or edit a card), `flashcard.tsx` (the lined index card that turns over), `study-session.tsx` (one card at a time, keys, progress, end screen; nothing is recorded, grading is on /review) |
 | `src/components/layout/` | The app shell: `page-container.tsx` (padding and the 1104px column of normal pages), `sidebar.tsx` (logo, links, user), `sidebar-nav.tsx` (the links; highlights the current page with `usePathname()`, inside `<Suspense>` because pages with a parameter only know their path per request; pages not built yet show "Soon"), `sidebar-user.tsx` (initials, email, Log out icon) |
 | `src/components/providers/query-provider.tsx` | Client Component that gives TanStack Query to everything inside it, and adds the React Query Devtools panel (development only) |
-| `src/services/api.ts` | `api`, the shared **axios** instance (in the browser `baseURL` = `/api` on our own site, forwarded by `proxy.ts`; on the server, NestJS directly); `getErrorMessage(err)`, which turns any failed request into a message for the UI |
+| `src/services/api.ts` | `api`, the shared **axios** instance (in the browser `baseURL` = `/api` on our own site, forwarded by `proxy.ts`; on the server, NestJS directly); `getErrorMessage(err)`, which turns any failed request into a message for the UI; `isNotFound(err)` (404 or 400: nothing to show, trying again cannot help) |
 | `src/services/auth.ts` | `getMe()` (`GET /auth/me`, checks the reply with the `core` schema, returns the user or **throws**), and `loginUser` / `registerUser` / `logoutUser`, which call the Server Actions and throw on failure |
 | `src/services/chat.ts` | `CHAT_API`, the `ChatMessage` type (a message with our `data-sources` / `data-not-in-notes` parts), `getChunk(id)` (`GET /chunks/:id`), `readChatError()` (turns a failed chat request back into a status and message) |
 | `src/services/quizzes.ts` | `createQuiz`, `getQuiz`, `listQuizzes`, `submitAnswer` |

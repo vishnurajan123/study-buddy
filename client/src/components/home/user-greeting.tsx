@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMe } from '@/hooks/queries/use-me';
-import { getErrorMessage } from '@/services/api';
+import { LoadError } from '@/components/shared/load-error';
 
 function partOfDay(hour: number) {
   if (hour < 12) return 'morning';
@@ -13,7 +13,7 @@ function partOfDay(hour: number) {
 // Header of the Today page, like Figma: "Good evening, Asha" + "Sunday, 6 December".
 // We have no first name yet (only an email), so the greeting has no name; the sidebar shows the email.
 export function UserGreeting() {
-  const { isPending, isError, error } = useMe();
+  const { isPending, isError, error, refetch } = useMe();
 
   if (isPending) {
     // Same height as the loaded header, so the page does not jump when the user arrives.
@@ -26,7 +26,7 @@ export function UserGreeting() {
   }
 
   // A 401 is handled globally (logs out, see lib/query-client.ts); this covers other failures.
-  if (isError) return <p className="text-mark-red">Could not load your account: {getErrorMessage(error)}</p>;
+  if (isError) return <LoadError error={error} onRetry={refetch} what="your account" />;
 
   return <Greeting />;
 }

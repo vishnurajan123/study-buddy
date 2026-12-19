@@ -31,3 +31,48 @@ User A gets one of everything, made through the real API: a pasted document (rea
 A test that always passes proves nothing. For one run, the user filter was taken out of `selectTopics` (`src/topics/topic-queries.ts`). The sweep failed with `GET /api/topics/:id` answering B with A's topic. With the filter restored it passes again.
 
 In React Native terms: this is like a test that renders every screen of a navigator from a list and fails when a new screen is registered without being added to the list.
+
+## Step 2: error, not-found and loading screens
+
+### 2.1 What was missing
+
+Every page already had a skeleton while loading and showed an error message when a read failed. Three gaps:
+
+- **No way out of an error.** A failed read showed a red message and nothing else. A failure that goes away (the API restarting, a 500) needed a browser reload.
+- **"Not found" looked like a failure.** `/topics/<an old id>` showed the API's text `Topic not found` in the same red box, with no link anywhere.
+- **No safety net for bugs.** A component that threw while rendering left a blank page: Next's own error screen in development, an empty page in production.
+
+### 2.2 Two kinds of failed reads: `LoadError`
+
+`src/components/shared/load-error.tsx` decides what the student sees when a query fails:
+
+| The API answered | Meaning | Shown |
+|---|---|---|
+| 404 or 400 for an id in the URL | there is nothing to show (deleted, someone else's, a mistyped link) | `NotFoundPanel`: "This topic does not exist" and one link (Documents, Quizzes) |
+| anything else (500, network error, timeout) | probably temporary | the message and **Try again**, which calls the query's `refetch()` |
+
+`isNotFound(err)` in `services/api.ts` reads the status from axios. 400 counts too, because `/topics/not-an-id` is refused by the API's id check before any lookup.
+
+"Try again" comes after the query client's own retries: `lib/query-client.ts` retries network errors and 5xx twice, never 4xx. The browser check below counted exactly 3 requests before the message appeared.
+
+Pages using it: topic, study mode, quiz, review, Today, recent quizzes, the quiz topic picker, the topics dialog, both source viewers and the greeting. The documents table keeps its own message row and gained a Try again button.
+
+### 2.3 Next's special files
+
+- **`app/not-found.tsx`**: any URL that matches no page. It renders inside the root layout only, so it has no sidebar: a mistyped link should not look like a broken app page. (Logged-out visitors are sent to `/login` by `proxy.ts` before they get here.)
+- **`app/(app)/error.tsx`**: a React **error boundary** around every logged-in page. When a page throws while rendering, this replaces the page and the sidebar stays. Its `retry()` renders the page again. In production Next does not send the real error text to the browser (it might contain secrets); it sends a `digest` id that matches the server log. In React Native terms: an `ErrorBoundary` around the screens of a stack navigator.
+- **`app/global-error.tsx`**: the boundary for the root layout itself. It replaces the whole document, so it brings its own `<html>`, `<body>` and stylesheet.
+- **`app/(app)/loading.tsx`**: Next wraps each page in `<Suspense>` with this as the fallback, so moving to a page that is not ready yet shows grey blocks at once instead of nothing.
+
+Next 16.5 note: the error component's prop is now `retry` (re-fetch and re-render); the older `reset` only re-renders.
+
+### 2.4 Checked in a browser
+
+`errors-flow` (headless Edge, real API, a temporary user; server failures simulated by answering chosen `/api` requests with 500 through the browser's DevTools `Fetch` domain), 17/17:
+
+- unknown topic id, malformed id, unknown topic in study mode, unknown quiz id: the not-found panel with its link, the sidebar still there, no Try again;
+- an unknown URL: "This page does not exist", no sidebar; fits 375 px;
+- Today with the dashboard answering 500: 3 requests, then the message and Try again; Try again loads Today once the API answers;
+- documents list 500, then Try again; a topic that exists but answers 500 shows "Could not load the topic" (not "does not exist"), and Try again shows it.
+
+A temporary page that throws while rendering showed `error.tsx` with the sidebar (the page was deleted afterwards). The Review (23/23) and Today (20/20) flows still pass.

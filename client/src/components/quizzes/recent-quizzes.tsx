@@ -2,15 +2,14 @@
 
 import Link from 'next/link';
 import type { QuizSummaryDto } from 'core';
-import { FormAlert } from '@/components/ui/form-alert';
 import { useQuizzes } from '@/hooks/queries/use-quizzes';
-import { getErrorMessage } from '@/services/api';
+import { LoadError } from '@/components/shared/load-error';
 
 // The newest quizzes on /quizzes: finish one, or look at its results again.
 export function RecentQuizzes() {
   const quizzes = useQuizzes();
   if (quizzes.isPending) return null;
-  if (quizzes.isError) return <FormAlert>{getErrorMessage(quizzes.error)}</FormAlert>;
+  if (quizzes.isError) return <LoadError error={quizzes.error} onRetry={quizzes.refetch} what="your quizzes" />;
   if (quizzes.data.length === 0) return null;
   return (
     <section aria-labelledby="recent-quizzes" className="flex flex-col gap-3">

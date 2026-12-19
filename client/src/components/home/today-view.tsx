@@ -1,16 +1,15 @@
 'use client';
 
-import { FormAlert } from '@/components/ui/form-alert';
 import { useDashboard } from '@/hooks/queries/use-dashboard';
 import { useDocuments } from '@/hooks/queries/use-documents';
 import { useQuizzes } from '@/hooks/queries/use-quizzes';
-import { getErrorMessage } from '@/services/api';
 import { LastQuiz } from './last-quiz';
 import { RecentDocuments } from './recent-documents';
 import { ReviewHero } from './review-hero';
 import { StreakPanel } from './streak-panel';
 import { TodayEmpty } from './today-empty';
 import { TopicMastery } from './topic-mastery';
+import { LoadError } from '@/components/shared/load-error';
 
 // Everything on Today below the greeting (FR-22), laid out like the Figma "01 Today" screen: the
 // review hero, then topic mastery on the left and a column with the streak (not in Figma), the
@@ -24,7 +23,7 @@ export function TodayView() {
   const quizzes = useQuizzes();
 
   const error = dashboard.error ?? documents.error;
-  if (error) return <FormAlert>{getErrorMessage(error)}</FormAlert>;
+  if (error) return <LoadError error={error} onRetry={() => Promise.all([dashboard.refetch(), documents.refetch()])} what="today's overview" />;
   if (!dashboard.data || !documents.data) return <TodaySkeleton />;
   if (documents.data.length === 0) return <TodayEmpty />; // nothing uploaded yet: one clear next step
 

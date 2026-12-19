@@ -15,6 +15,7 @@ import { getErrorMessage } from '@/services/api';
 import { CardFormDialog, type CardFormTarget } from './card-form-dialog';
 import { CardList } from './card-list';
 import { SourceDialog } from '@/components/shared/source-dialog';
+import { LoadError } from '@/components/shared/load-error';
 
 // /topics/[id]: one topic and its flashcards (FR-15, FR-16). The cards are made on demand: the
 // student clicks "Make cards", a background job writes them, and this page polls the topic until
@@ -38,7 +39,7 @@ export function TopicView({ topicId }: { topicId: string }) {
   }, [status, topicId, queryClient]);
 
   if (topic.isPending) return <div className="h-40 animate-pulse rounded-lg bg-sunken" aria-label="Loading the topic" />;
-  if (topic.isError) return <FormAlert>{getErrorMessage(topic.error)}</FormAlert>;
+  if (topic.isError) return <LoadError error={topic.error} onRetry={topic.refetch} what="the topic" notFound={{ title: 'This topic does not exist', text: 'It may have been deleted with its document, or the link is wrong.', href: '/documents', linkLabel: 'Go to Documents' }} />;
 
   const list = cards.data ?? [];
   const studyable = list.filter((c) => !c.reported).length;
@@ -80,7 +81,7 @@ export function TopicView({ topicId }: { topicId: string }) {
       )}
 
       {quiz.isError && <FormAlert>{getErrorMessage(quiz.error)}</FormAlert>}
-      {cards.isError && <FormAlert>{getErrorMessage(cards.error)}</FormAlert>}
+      {cards.isError && <LoadError error={cards.error} onRetry={cards.refetch} what="the cards" />}
       {list.length > 0 && <CardList topicId={topicId} cards={list} onEdit={setForm} onShowSource={setSourceId} />}
 
       <CardFormDialog topicId={topicId} target={form} onClose={() => setForm(null)} />

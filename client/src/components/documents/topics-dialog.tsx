@@ -4,9 +4,8 @@ import Link from 'next/link';
 import type { DocumentDto, TopicDto } from 'core';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { FormAlert } from '@/components/ui/form-alert';
 import { useDocument } from '@/hooks/queries/use-document';
-import { getErrorMessage } from '@/services/api';
+import { LoadError } from '@/components/shared/load-error';
 
 // The topics a document was grouped into (FR-8), opened from the Topics column of the table.
 // Topics are what flashcards, quizzes and mastery are organised by: each name opens the topic's
@@ -27,7 +26,7 @@ export function TopicsDialog({ doc, onClose }: { doc: DocumentDto | null; onClos
 function TopicList({ id }: { id: string }) {
   const document = useDocument(id);
   if (document.isPending) return <p className="text-body-sm text-ink-secondary">Loading topics…</p>;
-  if (document.isError) return <FormAlert>{getErrorMessage(document.error)}</FormAlert>;
+  if (document.isError) return <LoadError error={document.error} onRetry={document.refetch} what="the topics" />;
   return (
     <ol className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
       {document.data.topics.map((topic) => (

@@ -11,13 +11,17 @@ import { useQuiz } from '@/hooks/queries/use-quiz';
 import { getErrorMessage } from '@/services/api';
 import { QuestionCard } from './question-card';
 import { QuizScore } from './quiz-score';
+import { LoadError } from '@/components/shared/load-error';
 
 // /quizzes/[id]: the Figma "05 Quiz" screen. One question at a time, graded as soon as an option is
 // chosen (FR-18); the score at the end. Reloading the page keeps every answer: they are saved.
 export function QuizView({ quizId }: { quizId: string }) {
   const quiz = useQuiz(quizId);
   if (quiz.isPending) return <div className="mx-auto h-[560px] w-full max-w-[800px] animate-pulse rounded-xl bg-sunken" aria-label="Loading the quiz" />;
-  if (quiz.isError) return <FormAlert>{getErrorMessage(quiz.error)}</FormAlert>;
+  if (quiz.isError) {
+    const notFound = { title: 'This quiz does not exist', text: 'It may have been deleted with its document, or the link is wrong.', href: '/quizzes', linkLabel: 'Go to Quizzes' };
+    return <LoadError error={quiz.error} onRetry={quiz.refetch} what="the quiz" notFound={notFound} />;
+  }
   return <Quiz quiz={quiz.data} />;
 }
 

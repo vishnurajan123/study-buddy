@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { DocumentDto } from 'core';
+import { Button } from '@/components/ui/button';
 import { MaskIcon } from '@/components/ui/mask-icon';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useDocuments } from '@/hooks/queries/use-documents';
@@ -52,7 +53,11 @@ export function DocumentTable() {
           {documents.isPending ? (
             <SkeletonRows />
           ) : documents.isError ? (
-            <MessageRow title="Could not load your documents" text={getErrorMessage(documents.error)} />
+            <MessageRow title="Could not load your documents" text={getErrorMessage(documents.error)}>
+              <Button variant="secondary" className="mt-4" onClick={() => documents.refetch()}>
+                Try again
+              </Button>
+            </MessageRow>
           ) : documents.data.length === 0 ? (
             <MessageRow title="No documents yet" text="Files you upload will be listed here with their status." />
           ) : (
@@ -165,12 +170,13 @@ function SkeletonRows() {
   ));
 }
 
-function MessageRow({ title, text }: { title: string; text: string }) {
+function MessageRow({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
   return (
     <tr className="border-t border-line">
       <td colSpan={COLUMNS.length} className="px-5 py-12 text-center">
         <p className="text-body font-semibold">{title}</p>
         <p className="text-body-sm text-ink-secondary">{text}</p>
+        {children}
       </td>
     </tr>
   );

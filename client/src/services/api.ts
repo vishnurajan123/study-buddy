@@ -24,3 +24,11 @@ export function getErrorMessage(err: unknown, fallback = 'Something went wrong')
   }
   return err instanceof Error ? err.message : fallback;
 }
+
+// True when a read by id failed because there is nothing to show: 404 (no such thing, or another
+// user's: the API answers both the same way) or 400 (the id in the URL is not even a valid id).
+// Trying again cannot help, so the UI shows "not found" with a way back instead of "Try again".
+export function isNotFound(err: unknown): boolean {
+  const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+  return status === 404 || status === 400;
+}

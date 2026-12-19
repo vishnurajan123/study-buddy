@@ -2,10 +2,9 @@
 
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { FormAlert } from '@/components/ui/form-alert';
 import { useChunk } from '@/hooks/queries/use-chunk';
-import { getErrorMessage } from '@/services/api';
 import { toParagraphs } from '@/lib/to-paragraphs';
+import { LoadError } from '@/components/shared/load-error';
 
 // The excerpt behind a p.N tag on a card or a quiz question (FR-10, like the chat's source panel).
 // A dialog rather than a side panel: the text is the only thing to look at.
@@ -20,7 +19,7 @@ export function SourceDialog({ chunkId, onClose }: { chunkId: string | null; onC
       {chunk.isPending ? (
         <p className="text-body-sm text-ink-secondary">Loading the text…</p>
       ) : chunk.isError ? (
-        <FormAlert>{getErrorMessage(chunk.error)}</FormAlert>
+        <LoadError error={chunk.error} onRetry={chunk.refetch} what="the text" />
       ) : (
         // font-notes: text quoted from the student's notes is set in the serif "notes" face.
         <div className="flex max-h-[60vh] flex-col gap-3.5 overflow-y-auto font-notes text-notes text-ink">

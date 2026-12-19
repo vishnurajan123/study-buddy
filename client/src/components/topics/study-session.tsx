@@ -12,6 +12,7 @@ import { getErrorMessage } from '@/services/api';
 import { CardFormDialog, type CardFormTarget } from './card-form-dialog';
 import { SourceDialog } from '@/components/shared/source-dialog';
 import { Flashcard, QueuedCard } from './flashcard';
+import { LoadError } from '@/components/shared/load-error';
 
 // /topics/[id]/study: go through a topic's cards one at a time, question first (FR-15). Layout from
 // the Figma "Review session" screen: progress on top, the card on a stack, a key hint below.
@@ -21,7 +22,10 @@ export function StudySession({ topicId }: { topicId: string }) {
   const topic = useTopic(topicId);
   const cards = useCards(topicId);
   if (topic.isPending || cards.isPending) return <div className="h-[440px] animate-pulse rounded-[14px] bg-sunken" aria-label="Loading the cards" />;
-  if (topic.isError || cards.isError) return <FormAlert>{getErrorMessage(topic.error ?? cards.error)}</FormAlert>;
+  if (topic.isError || cards.isError) {
+    const retry = () => Promise.all([topic.refetch(), cards.refetch()]);
+    return <LoadError error={topic.error ?? cards.error} onRetry={retry} what="the cards" notFound={{ title: 'This topic does not exist', text: 'It may have been deleted with its document, or the link is wrong.', href: '/documents', linkLabel: 'Go to Documents' }} />;
+  }
   return <Session topicId={topicId} topicName={topic.data.name} documentTitle={topic.data.documentTitle} cards={cards.data} />;
 }
 

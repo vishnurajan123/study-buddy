@@ -9,6 +9,7 @@ import { useCreateQuiz } from '@/hooks/mutations/use-create-quiz';
 import { useDocument } from '@/hooks/queries/use-document';
 import { useDocuments } from '@/hooks/queries/use-documents';
 import { getErrorMessage } from '@/services/api';
+import { LoadError } from '@/components/shared/load-error';
 
 // "New quiz" on /quizzes (FR-17): pick a document, tick 1 to 5 of its topics, make the quiz. The
 // ticks stay when you switch documents, so one quiz can mix topics from several documents.
@@ -23,7 +24,7 @@ export function NewQuiz() {
   const create = useCreateQuiz();
 
   if (documents.isPending) return <div className="h-48 animate-pulse rounded-lg bg-sunken" aria-label="Loading your documents" />;
-  if (documents.isError) return <FormAlert>{getErrorMessage(documents.error)}</FormAlert>;
+  if (documents.isError) return <LoadError error={documents.error} onRetry={documents.refetch} what="your documents" />;
   if (ready.length === 0) {
     return (
       <section className="flex flex-col items-start gap-3 rounded-lg border border-line bg-card p-6">
@@ -77,7 +78,7 @@ export function NewQuiz() {
         {document.isPending ? (
           <div className="h-32 animate-pulse rounded-md bg-sunken" />
         ) : document.isError ? (
-          <FormAlert>{getErrorMessage(document.error)}</FormAlert>
+          <LoadError error={document.error} onRetry={document.refetch} what="the topics" />
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2">
             {document.data.topics.map((topic) => {
