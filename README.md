@@ -60,7 +60,7 @@ docker compose -f docker-compose.prod.yml up -d --build    # site on http://loca
 docker compose -f docker-compose.prod.yml down
 ```
 
-It takes the API keys and `JWT_SECRET` from `server/.env`. The web container needs `API_URL` (where the API is) at run time. How the models were made to fit in 1 GB, with measurements: [docs/phase-7-quality-deploy.md](docs/phase-7-quality-deploy.md), step 4.
+It takes the API keys and `JWT_SECRET` from `server/.env`. The web container needs `API_URL` (where the API is) at run time. How the models were made to fit in 1 GB, with measurements: [docs/phase-7-quality-deploy.md](docs/phase-7-quality-deploy.md), step 4. Deploying to Railway (services, variables, cost): the same file, step 6.
 
 ## Commands
 

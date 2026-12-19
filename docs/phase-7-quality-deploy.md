@@ -216,3 +216,121 @@ What it makes, all through the app's own services and the real models:
 - Browser through the web container, at 1440 and 375 px (13/13 each): the demo box on the login page, one click to Today (6 cards to review, 4-day streak, "Needs work" on the weak topic, the waiting practice quiz), the refused delete's message, Review opening with the due cards, nothing past the screen's edge.
 
 To recreate the demo on a deployed API: delete the user and restart the service, or run `bun run demo:seed --reset` there.
+
+## Step 6: deploy to Railway (runbook)
+
+This step needs you: the Railway account, the CLI login and the API keys are yours, and Claude never sees the keys. Everything in the repo is ready; below is the exact setup. Railway facts were read from docs.railway.com on 2026-12-19 (links at the end); the ones the docs do not state are marked **unverified**: check them while deploying.
+
+### 6.1 Decisions, from what the docs say
+
+| Question | Answer | Why |
+|---|---|---|
+| Config files (`railway.json`)? | **No**: dashboard settings + one variable per service | Railway's "config as code" is deprecated; files stop being read on 2027-01-01 and new services cannot opt in. |
+| Which Dockerfile? | Variable `RAILWAY_DOCKERFILE_PATH` = `Dockerfile.api` / `Dockerfile.web` | The documented way to use a Dockerfile not named `Dockerfile`. |
+| What gets uploaded? | `railway up` from the repo root | It respects `.gitignore`, so `server/.env`, `node_modules` and `server/models` are not uploaded. `.dockerignore` keeps them out of the image too. |
+| Postgres | Our own image, `pgvector/pgvector:pg19-trixie`, with a volume | Railway's Postgres includes pgvector, but its docs give no version, and search needs pgvector 0.8 or newer (`hnsw.iterative_scan`). The image we develop with is known to work. |
+| Redis | Image `redis:7-alpine`, **no volume** | It only holds the job queues. After a restart the API re-queues unfinished documents. Saves a volume (the trial allows 3 per project, 0.5 GB each). |
+| Private network | `<service>.railway.internal`, plain `http://` | New environments resolve to IPv4 and IPv6. The API and web both listen on `::` (both kinds); ioredis needs `?family=0` in the URL (tested locally). |
+| Volume on the API | `/data`, plus `RAILWAY_RUN_UID=0` | Uploaded files live there. Railway's docs say images that run as a non-root user (ours: `bun`) have permission problems with volumes; `RAILWAY_RUN_UID=0` runs the container as root. |
+| Public URL | Only the web service | The browser talks to the web service; its `proxy.ts` reaches the API over the private network. The API gets no public domain. |
+| `PORT` | Set it yourself on both services | The docs do not say Railway sets it, so set it explicitly: the web's `API_URL` must match the API's port. |
+| Health check | None | The first start runs the migrations and the demo seed (~4 minutes) before the API listens. A short health check would fail the deploy. |
+
+**Before you start: GitHub verification.** A trial whose GitHub account Railway has not verified is a "Limited Trial" with "restricted outbound network access". The docs do not say which hosts are blocked. The API must reach Groq (and Gemini/OpenRouter if used), so verify at railway.com/verify first, or check the API log for failed model calls right after deploying.
+
+### 6.2 Services and variables
+
+Four services in one project (the trial allows 5). Create them in the dashboard (`+ New`): two "Docker Image" services and two empty services that `railway up` fills.
+
+**`postgres`** (Docker Image `pgvector/pgvector:pg19-trixie`)
+
+| Variable | Value |
+|---|---|
+| `POSTGRES_USER` | `studybuddy` |
+| `POSTGRES_DB` | `studybuddy` |
+| `POSTGRES_PASSWORD` | a long random value you make yourself (see below) |
+
+Volume: mount at `/var/lib/postgresql`. No public domain.
+
+**`redis`** (Docker Image `redis:7-alpine`): no variables, no volume, no domain.
+
+**`api`** (empty service, deployed with `railway up`)
+
+| Variable | Value |
+|---|---|
+| `RAILWAY_DOCKERFILE_PATH` | `Dockerfile.api` |
+| `RAILWAY_RUN_UID` | `0` |
+| `PORT` | `3001` |
+| `DATABASE_URL` | `postgresql://studybuddy:${{postgres.POSTGRES_PASSWORD}}@postgres.railway.internal:5432/studybuddy` |
+| `REDIS_URL` | `redis://redis.railway.internal:6379?family=0` |
+| `JWT_SECRET` | another long random value (at least 32 characters; the API refuses to start with less) |
+| `GROQ_API_KEY` | your key |
+| `OPENROUTER_API_KEY` + `OPENROUTER_MODEL` | optional fallback |
+| `GEMINI_API_KEY` | optional; see the note below |
+| `DEMO_EMAIL` | `demo@studybuddy.local` (any address; it never gets mail) |
+| `WEB_ORIGIN` | `https://<the web domain>` (after 6.3) |
+
+Volume: mount at `/data`. No public domain.
+
+**`web`** (empty service, deployed with `railway up`)
+
+| Variable | Value |
+|---|---|
+| `RAILWAY_DOCKERFILE_PATH` | `Dockerfile.web` |
+| `PORT` | `3000` |
+| `API_URL` | `http://api.railway.internal:3001` |
+
+Public domain: Networking, then "Generate Domain", target port 3000.
+
+`${{postgres.POSTGRES_PASSWORD}}` is Railway's reference syntax (`${{service.VARIABLE}}`): the API's value follows the database's, and the password is typed once.
+
+**Making the two random values.** In your own terminal (not with `!` here, which would put the value into this conversation):
+
+```bash
+bun -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Run it twice, and paste one into `POSTGRES_PASSWORD` and the other into `JWT_SECRET` in the dashboard.
+
+**Gemini or not.** In today's measurements Gemini's free tier was out of quota or timed out (45 s, twice) on most runs, and topics wait for that before trying Groq: an upload took 90 s instead of 9. Without `GEMINI_API_KEY` the models list starts with Groq. Your call; the app works either way.
+
+### 6.3 Deploy
+
+```bash
+# once
+npm i -g @railway/cli        # or: bun add -g @railway/cli
+railway login                # opens the browser
+railway link                 # pick the project you created in the dashboard
+
+# from the repo root, each time you deploy
+railway up --service api --detach
+railway up --service web --detach
+```
+
+The first API start runs the migrations, then the demo seed (about 4 minutes: two PDFs, cards, a quiz, with pauses for Groq's per-minute limit), then the API. Its log shows `[demo] ...` lines, then `API listening on port 3001`. The web service is ready in a minute; "Try the demo" appears on the login page once the seed is done.
+
+**Unverified, check during the first deploy:**
+- that `railway up` builds with the repo root as the Docker build context (both Dockerfiles copy `core/`, `server/` or `client/` from the root);
+- that the volume at `/data` is writable with `RAILWAY_RUN_UID=0` (an upload in the app proves it);
+- that the API reaches Groq (see the Limited Trial note in 6.1).
+
+### 6.4 Checks after deploy
+
+1. Open the web domain: the login page shows "Try the demo".
+2. Try the demo: Today shows cards to review, the streak and a weak topic.
+3. Ask a question on Ask your notes: an answer with page tags in about 2 to 3 s.
+4. Log out, create your own account, upload a PDF: it reaches Ready (this proves the volume, the queue and the models).
+5. API log in the dashboard: JSON lines, no `ERROR`.
+
+### 6.5 Cost and lifetime
+
+The trial is a one-time $5 of usage for 30 days; when either runs out, the services stop. Memory is charged at about $10 per GB-month (Railway's pricing page, checked 2026-12-19). Measured idle memory in the production containers: web 52 MB, Postgres 53 MB, Redis 7 MB, API 166 MB before its models are used and about 550 MB after.
+
+- Low: (166 + 52 + 53 + 7) MB = 278 MB = 0.28 GB, times $10 = about $2.80 a month.
+- High: (550 + 52 + 53 + 7) MB = 662 MB = 0.66 GB, times $10 = about $6.60 a month.
+
+CPU (charged per vCPU-month) is close to zero when nobody uses the app, and volumes are cents. So $5 lasts roughly 3 weeks to the full 30 days. This is an estimate from local measurements, not a Railway bill: whether Railway counts the same memory the same way is unverified. When the showcase is over, delete the project in the dashboard. A trial's volumes are deleted 30 days after it ends anyway.
+
+### 6.6 Sources (read 2026-12-19)
+
+docs.railway.com: `/reference/config-as-code`, `/infrastructure-as-code`, `/guides/dockerfiles`, `/guides/monorepo`, `/reference/variables`, `/networking/private-networking/how-it-works`, `/networking/private-networking/library-configuration`, `/reference/volumes`, `/databases/postgresql`, `/databases/redis`, `/reference/pricing/plans`, `/pricing/free-plan`, `/networking/domains/working-with-domains`, `/guides/cli`, `/cli/up`, `/cli/service`, `/cli/run`.

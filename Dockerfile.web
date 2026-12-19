@@ -27,7 +27,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
-    HOSTNAME=0.0.0.0
+    HOSTNAME=::
 # The tracing root is the workspace root, so the server sits at client/server.js inside standalone.
 # static and public are not part of standalone (Next expects a CDN for them); server.js serves them
 # when they are copied next to it.
@@ -36,5 +36,7 @@ COPY --from=build --chown=node:node /app/client/.next/static ./client/.next/stat
 COPY --from=build --chown=node:node /app/client/public ./client/public
 USER node
 EXPOSE 3000
+# HOSTNAME :: = every address, IPv6 and IPv4 (Linux answers both on ::), so the host's proxy
+# reaches it whichever it uses.
 # API_URL (where the NestJS API is) is read at run time: set it in the host's settings.
 CMD ["node", "client/server.js"]

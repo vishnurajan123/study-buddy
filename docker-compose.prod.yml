@@ -37,7 +37,8 @@ services:
     env_file: server/.env
     environment:
       DATABASE_URL: postgresql://studybuddy:studybuddy@postgres:5432/studybuddy
-      REDIS_URL: redis://redis:6379
+      # family=0: ioredis tries IPv6 and IPv4, as Railway's private network needs (docs/phase-7-quality-deploy.md 6).
+      REDIS_URL: redis://redis:6379?family=0
       PORT: '3001'
       WEB_ORIGIN: http://localhost:3100
       MODELS_DIR: /app/server/models
