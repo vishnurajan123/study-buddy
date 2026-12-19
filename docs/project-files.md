@@ -165,6 +165,7 @@ Full walkthrough of Phase 1 (how a request flows through the guard, pipe, contro
 | `eval/run.ts`, `eval/questions.json`, `eval/documents/` | `bun run eval`: the search evaluation (NFR-2). 30 questions about three Wikipedia PDFs, plus near misses and unrelated questions; reports hit rate@5 per search stage and what the gate would do. See `eval/README.md` and [phase-4-chat.md](phase-4-chat.md) |
 | `test/app.e2e-spec.ts` | **End-to-end test**: boots the whole app and sends real HTTP requests with Supertest. `bun run test:e2e` |
 | `test/auth.e2e-spec.ts` | End-to-end auth tests against the real local database: register, login, `/me`, 400/401/409 cases. Deletes its test users afterwards |
+| `test/security.e2e-spec.ts` | NFR-9 in one place: user A owns one of everything, user B calls every API route with A's ids (404 each, A's data unchanged), lists and chat never show A's ids or text, no token or a forged one is 401; fails when a new route has no line in its table |
 | `test/documents.e2e-spec.ts` | End-to-end documents tests with two users: upload PDF/DOCX/TXT, 415 for an .exe, 413 over 20 MB, paste, rename, delete (file removed too), and that one user gets 404 for the other's documents |
 | `vitest.config.ts` | Settings for **Vitest**, the test runner (same API as Jest). `globals: true` lets you skip importing `describe`/`it`/`expect`. The scripts pick the folder: `vitest run src` for unit tests, `vitest run test` for e2e. `env` gives tests their own Redis queue prefix, a fake Gemini key and no start-up recovery |
 
