@@ -8,7 +8,7 @@ import { PracticeQueue } from '../quizzes/practice.queue.ts';
 import { cardReviews, cards, documents, reviews, topics } from '../db/schema.ts';
 import { dayBounds } from './day.ts';
 import { ANSWERS_BEFORE_WEAK, WEAK_BELOW } from './mastery.ts';
-import { dueAfter, NEW_CARD, REMEMBERED_GRADE, sm2 } from './sm2.ts';
+import { REMEMBERED_GRADE, schedule } from './sm2.ts';
 import { recordAnswer } from './topic-mastery.ts';
 
 // New cards a day: each one adds reviews on the following days (1, 6, 15... days later), so a
@@ -76,9 +76,11 @@ export class ReviewService {
   }
 
   // A grade from 0 to 5 for one card (FR-19): the card's next interval (SM-2), a line in the review
-  // history, and the topic's mastery (FR-20), all in one transaction.
-  async review(userId: string, cardId: string, grade: number): Promise<ReviewResultDto> {
+  // history, and the topic's mastery (FR-20), all in one transaction. The time zone says where the
+  // student's today ends: a card not due by then was reviewed early (sm2.ts `schedule`).
+  async review(userId: string, cardId: string, grade: number, timeZone: string): Promise<ReviewResultDto> {
     const now = this.clock.now();
+    const today = await dayBounds(this.db, now, timeZone);
     const result = await this.db.transaction(async (tx) => {
       // The card, if it is the user's. FOR UPDATE OF cards locks just the card row: a second grade
       // for the same card (a double click, another tab) waits and then builds on this one.
@@ -92,9 +94,9 @@ export class ReviewService {
       if (!card) throw new NotFoundException('Card not found');
 
       const [state] = await tx.select().from(cardReviews).where(eq(cardReviews.cardId, cardId));
-      const next = sm2(state ?? NEW_CARD, grade);
-      const dueAt = dueAfter(now, next.intervalDays);
-      const values = { ...next, dueAt, lastGrade: grade, lastReviewedAt: now };
+      const { early, ...next } = schedule(state, grade, now, today.end);
+      // lastReviewedAt moves even for an early review: the queue's "not reviewed today" needs it.
+      const values = { ...next, lastGrade: grade, lastReviewedAt: now };
       // Insert the first time, update after that: one statement either way ("upsert").
       await tx
         .insert(cardReviews)
@@ -103,7 +105,7 @@ export class ReviewService {
       await tx.insert(reviews).values({ cardId, userId, grade, reviewedAt: now });
       const topic = await recordAnswer(tx, card.topicId, grade >= REMEMBERED_GRADE);
 
-      return { cardId, grade, intervalDays: next.intervalDays, dueAt: dueAt.toISOString(), topic };
+      return { cardId, grade, intervalDays: next.intervalDays, dueAt: next.dueAt.toISOString(), early, topic };
     });
     // FR-21, after the commit: a weak topic gets a practice quiz (the worker decides if one is due).
     if (result.topic.weak) await this.practice.request(result.topic.topicId);

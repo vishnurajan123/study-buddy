@@ -9,7 +9,7 @@ import {
 } from 'core';
 import { CARD_PROMPT_BUDGET_CHARS, pickExcerpts } from '../cards/generation.ts';
 import { locate } from '../generation/locate-quote.ts';
-import { LANGUAGE_REMINDER } from '../topics/grouping.ts';
+import { languageReminder } from '../generation/language.ts';
 
 // The pure parts of making a quiz (FR-17, SRS 8.3): which excerpts the model reads, the prompt, and
 // checking every question it answers. No network, so all unit-tested. Same approach as the cards
@@ -131,8 +131,9 @@ export function quizPrompt(topics: QuizTopic[], excerpts: ExcerptForQuiz[]): str
       return blocks.length ? `## Topic ${i + 1}: "${t.name}" (from "${t.documentTitle}"): ${t.summary}\n\n${blocks.join('\n\n')}` : '';
     })
     .filter(Boolean);
-  // The topic names come first and may be in another language than the notes (see LANGUAGE_REMINDER).
-  return `Quiz topics: ${topics.map((t) => `"${t.name}"`).join(', ')}\n\n${sections.join('\n\n')}\n\n${LANGUAGE_REMINDER}`;
+  // The topic names come first and may be in another language than the notes: the reminder at the
+  // end names the notes' language when it is English (generation/language.ts).
+  return `Quiz topics: ${topics.map((t) => `"${t.name}"`).join(', ')}\n\n${sections.join('\n\n')}\n\n${languageReminder(excerpts.map((e) => e.text))}`;
 }
 
 function pageLabel(e: { pageStart: number; pageEnd: number }): string {

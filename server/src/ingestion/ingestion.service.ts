@@ -7,6 +7,7 @@ import type { Database } from '../db/db.module.ts';
 import { EmbeddingService } from '../embeddings/embedding.service.ts';
 import { chunks, documents, topics, type Document } from '../db/schema.ts';
 import type { TopicResult } from '../topics/grouping.ts';
+import { isReferenceList } from './reference-list.ts';
 import { TopicsService } from '../topics/topics.service.ts';
 import { chunkPages } from './chunk.ts';
 import { hasText, removeRepeatedLines } from './clean.ts';
@@ -66,11 +67,18 @@ export class IngestionService {
     const embedMs = Date.now() - embedStarted;
 
     // Topics: one call to the language model (a network call, so also outside the transaction).
+    // Reference lists are left out (reference-list.ts): they get no topic, so no cards or quiz
+    // questions, but they are saved and searchable like every other chunk.
+    const study = drafts.flatMap((c, i) => (isReferenceList(c.text) ? [] : [i]));
     const topicsStarted = Date.now();
-    const grouping = await this.groupIntoTopics(doc, drafts, vectors);
+    const grouping = study.length
+      ? await this.groupIntoTopics(doc, study.map((i) => drafts[i]!), study.map((i) => vectors[i]!))
+      : null;
     const topicsMs = Date.now() - topicsStarted;
     // Our own ids, so each chunk can point at its topic in the same INSERT.
     const topicIds = grouping?.topics.map(() => randomUUID()) ?? [];
+    // Chunk index -> topic id. grouping.chunkTopic is in the order of `study`, not of `drafts`.
+    const topicOf = new Map(grouping ? study.map((chunk, k) => [chunk, topicIds[grouping.chunkTopic[k]!]!]) : []);
 
     // One transaction: the chunks and the "ready" status are saved together or not at all.
     // Deleting old chunks first makes a retried job safe to run twice.
@@ -96,7 +104,7 @@ export class IngestionService {
             ...c,
             documentId: doc.id,
             embedding: vectors[i + j]!,
-            topicId: grouping ? topicIds[grouping.chunkTopic[i + j]!]! : null,
+            topicId: topicOf.get(i + j) ?? null,
           })),);
       }
       await tx
@@ -113,7 +121,7 @@ export class IngestionService {
     // NFR-5 asks for job timing logs: a 50-page PDF should be ready within 2 minutes.
     this.logger.log(
       `Processed "${doc.title}" (${doc.id}): ${pages.length} pages, ${emptyPages.length} empty, ` +
-        `${drafts.length} chunks, ${topicIds.length} topics in ${Date.now() - started} ms ` +
+        `${drafts.length} chunks (${drafts.length - study.length} reference list), ${topicIds.length} topics in ${Date.now() - started} ms ` +
         `(embedding ${embedMs} ms, topics ${topicsMs} ms)`,
     );
   }

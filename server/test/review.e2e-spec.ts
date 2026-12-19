@@ -148,12 +148,31 @@ describe('Review (e2e)', () => {
     expect((await queue()).cards.some((c) => c.id === reviewed)).toBe(false);
   });
 
+  it('keeps the schedule of a card remembered before it is due; one forgotten early starts again', async () => {
+    const { cardIds } = await topicWithCards(2);
+    const [kept, lost] = cardIds as [string, string];
+    const now = clockOf(app).now();
+    const dueAt = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000);
+    for (const id of cardIds) {
+      await db.insert(cardReviews).values({ cardId: id, userId: userIds[0]!, easeFactor: 2.5, intervalDays: 13, repetitions: 3, dueAt, lastGrade: 4, lastReviewedAt: now });
+    }
+
+    // Easy, 10 days early: SM-2 alone would say 13 * 2.5 = 33 days. The checkpoint saw 6 -> 16 -> 45.
+    expect(await grade(kept, 5)).toMatchObject({ early: true, intervalDays: 13, dueAt: dueAt.toISOString() });
+    const [state] = await db.select().from(cardReviews).where(eq(cardReviews.cardId, kept));
+    expect(state).toMatchObject({ easeFactor: 2.5, intervalDays: 13, repetitions: 3, dueAt, lastGrade: 5 });
+
+    expect(await grade(lost, 1)).toMatchObject({ early: false, intervalDays: 1 });
+  });
+
   it('keeps both grades when the same card is graded twice at once (no lost update)', async () => {
     const { topicId, cardIds } = await topicWithCards(1);
     const [card] = cardIds as [string];
-    await Promise.all([grade(card, 4), grade(card, 4)]);
+    // Forgot twice: the second sees the first's ease (2.5 -> 1.96 -> 1.42). A lost update leaves 1.96.
+    // (Good twice would not show it: the second Good is an early review and keeps the schedule.)
+    await Promise.all([grade(card, 1), grade(card, 1)]);
     const [state] = await db.select().from(cardReviews).where(eq(cardReviews.cardId, card));
-    expect(state).toMatchObject({ repetitions: 2, intervalDays: 6 }); // the second built on the first
+    expect(state).toMatchObject({ easeFactor: 1.42, repetitions: 0, intervalDays: 1 });
     const [topic] = await db.select({ answerCount: topics.answerCount }).from(topics).where(eq(topics.id, topicId));
     expect(topic!.answerCount).toBe(2); // both answers moved the mastery
   });
@@ -164,6 +183,7 @@ describe('Review (e2e)', () => {
     await api().get('/review/queue?tz=Mars/Olympus').expect(400);
     await api().get('/review/queue?tz=US/Eastern').expect(400); // Intl knows it, Postgres does not
     await queue('Asia/Calcutta'); // the name Chrome sends for India: renamed to Asia/Kolkata, 200
+    await api().post(`/review/${cardIds[0]}?tz=US/Eastern`, { grade: 4 }).expect(400); // grading needs the zone too
     await api(tokens[1]).post(`/review/${cardIds[0]}`, { grade: 4 }).expect(404);
     await api().post(`/review/${randomUUID()}`, { grade: 4 }).expect(404);
     await api().post('/review/not-a-uuid', { grade: 4 }).expect(400);

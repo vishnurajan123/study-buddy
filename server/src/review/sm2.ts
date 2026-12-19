@@ -54,3 +54,25 @@ export function sm2(state: Sm2State, grade: number): Sm2State {
 export function dueAfter(reviewedAt: Date, intervalDays: number): Date {
   return new Date(reviewedAt.getTime() + intervalDays * 24 * 60 * 60 * 1000);
 }
+
+export type Scheduled = Sm2State & { dueAt: Date };
+
+// What one grade does to a card's schedule, including cards reviewed before they are due.
+//
+// SM-2 assumes each review happens on the due day. Extra practice for weak topics (FR-21) breaks
+// that: it shows cards days or weeks early. Fed to sm2() as if on time, an early "Easy" multiplies
+// the interval again and again: the step 7 checkpoint saw 6 -> 16 -> 45 days in 4 days, so the
+// more a student practised a weak topic, the longer its cards disappeared.
+// So, for a card not due until after today (`todayEnd`, the end of the student's day):
+//   remembered (grade 3+) - the schedule stays as it was; recalling a card early says little
+//                           about recalling it on the due day. The review still counts for mastery.
+//   forgotten (below 3)   - SM-2 as usual: back tomorrow. Forgetting is news at any time.
+// Anki does the same for cards studied ahead in a filtered deck (it keeps their due date).
+export function schedule(current: Scheduled | undefined, grade: number, now: Date, todayEnd: Date): Scheduled & { early: boolean } {
+  if (current && current.dueAt >= todayEnd && grade >= REMEMBERED_GRADE) {
+    const { easeFactor, intervalDays, repetitions, dueAt } = current;
+    return { easeFactor, intervalDays, repetitions, dueAt, early: true };
+  }
+  const next = sm2(current ?? NEW_CARD, grade);
+  return { ...next, dueAt: dueAfter(now, next.intervalDays), early: false };
+}

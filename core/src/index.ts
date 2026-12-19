@@ -106,6 +106,7 @@ export {
   reviewQueueSchema,
   reviewReasonSchema,
   reviewResultSchema,
+  submitReviewQuerySchema,
   submitReviewSchema,
   timeZoneSchema,
   topicMasterySchema,
@@ -116,6 +117,7 @@ export {
   type ReviewReason,
   type ReviewResultDto,
   type SubmitReviewInput,
+  type SubmitReviewQuery,
   type TopicMasteryDto,
 } from './review.ts';
 export {

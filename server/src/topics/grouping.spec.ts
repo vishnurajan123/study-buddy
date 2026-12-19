@@ -1,5 +1,6 @@
+import { SAME_LANGUAGE_REMINDER } from '../generation/language.ts';
 import {
-  LANGUAGE_REMINDER, assignChunks, cleanGrouping, excerptsToShow, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
+  assignChunks, cleanGrouping, excerptsToShow, finalizeTopics, topicInstructions, topicPrompt, topicRange } from './grouping.ts';
 
 const topic = (name: string, excerpts: number[], summary = `About ${name}.`) => ({ name, summary, excerpts });
 
@@ -26,7 +27,7 @@ describe('topicPrompt', () => {
     expect(second.startsWith('[2] (p. 2-3) word word')).toBe(true);
     expect(second.length).toBeLessThan(420); // shortened to about 400 characters
     expect(second.endsWith('…')).toBe(true);
-    expect(prompt.endsWith(LANGUAGE_REMINDER)).toBe(true); // last, after the excerpts
+    expect(prompt.endsWith(SAME_LANGUAGE_REMINDER)).toBe(true); // last, after the excerpts ("word word" is no language)
   });
 
   // The 27-page PDF that Groq refused had 82 chunks: 33,618 characters at 400 per preview.

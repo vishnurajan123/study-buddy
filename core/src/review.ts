@@ -56,6 +56,11 @@ export const TIME_ZONE_RENAMES: Readonly<Record<string, string>> = {
 export const reviewQueueQuerySchema = z.object({ tz: timeZoneSchema.default('UTC') });
 export type ReviewQueueQuery = z.infer<typeof reviewQueueQuerySchema>;
 
+// POST /review/:cardId?tz=Asia/Kolkata : the time zone says whether the card was due today or
+// reviewed early (extra practice), which decides if the grade moves its schedule.
+export const submitReviewQuerySchema = reviewQueueQuerySchema;
+export type SubmitReviewQuery = ReviewQueueQuery;
+
 // Why a card is in today's queue: due by SM-2, never reviewed, or extra practice for a weak topic.
 export const reviewReasonSchema = z.enum(['due', 'new', 'extra']);
 export type ReviewReason = z.infer<typeof reviewReasonSchema>;
@@ -97,6 +102,8 @@ export const reviewResultSchema = z.object({
   grade: gradeSchema,
   intervalDays: z.number().int(),
   dueAt: z.string(), // ISO date string
+  // Remembered before it was due (an extra card): the schedule stayed as it was.
+  early: z.boolean(),
   topic: topicMasterySchema,
 });
 export type ReviewResultDto = z.infer<typeof reviewResultSchema>;

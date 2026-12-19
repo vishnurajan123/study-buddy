@@ -13,8 +13,9 @@ export async function getReviewQueue(): Promise<ReviewQueueDto> {
 }
 
 // One grade for one card. The screen speaks in buttons (Forgot, Hard, Good, Easy); the API in SM-2
-// grades (1, 3, 4, 5). The mapping lives in core, so client and server cannot disagree.
+// grades (1, 3, 4, 5). The mapping lives in core, so client and server cannot disagree. The time
+// zone lets the server tell a card due today from an extra one reviewed early.
 export async function submitReview({ cardId, button }: { cardId: string; button: ReviewButton }): Promise<ReviewResultDto> {
-  const { data } = await api.post(`/review/${cardId}`, { grade: REVIEW_GRADES[button] });
+  const { data } = await api.post(`/review/${cardId}`, { grade: REVIEW_GRADES[button] }, { params: { tz: browserTimeZone() } });
   return reviewResultSchema.parse(data);
 }

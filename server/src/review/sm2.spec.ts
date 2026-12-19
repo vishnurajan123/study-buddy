@@ -1,4 +1,4 @@
-import { dueAfter, MIN_EASE, NEW_CARD, sm2, type Sm2State } from './sm2.ts';
+import { dueAfter, MIN_EASE, NEW_CARD, schedule, sm2, type Scheduled, type Sm2State } from './sm2.ts';
 
 // Grades in a row, from a new card.
 const run = (...grades: number[]): Sm2State => grades.reduce(sm2, NEW_CARD);
@@ -44,5 +44,38 @@ describe('sm2', () => {
 describe('dueAfter', () => {
   it('adds whole days', () => {
     expect(dueAfter(new Date('2026-12-16T21:00:00Z'), 6).toISOString()).toBe('2026-12-22T21:00:00.000Z');
+  });
+});
+
+describe('schedule', () => {
+  const now = new Date('2026-12-16T10:00:00Z');
+  const todayEnd = new Date('2026-12-17T00:00:00Z');
+  // Reviewed 4, 4: 6 days, ease 2.5. dueAt decides whether it is due today.
+  const card = (dueAt: string): Scheduled => ({ ...run(4, 4), dueAt: new Date(dueAt) });
+
+  it('runs SM-2 for a new card and for a card due today, and dates it from now', () => {
+    expect(schedule(undefined, 4, now, todayEnd)).toEqual({ ...run(4), dueAt: new Date('2026-12-17T10:00:00Z'), early: false });
+    // Due later today (before the student's day ends) still counts as due: 6 * 2.5 = 15 days.
+    expect(schedule(card('2026-12-16T22:00:00Z'), 4, now, todayEnd)).toMatchObject({ intervalDays: 15, repetitions: 3, early: false });
+  });
+
+  it('keeps the schedule of a card remembered before it is due (extra practice)', () => {
+    const due = card('2026-12-20T09:00:00Z');
+    for (const grade of [3, 4, 5]) {
+      // Not 15 days, not a higher ease: exactly as before, due on the same day.
+      expect(schedule(due, grade, now, todayEnd)).toEqual({ ...due, early: true });
+    }
+    // Due at the very first moment of tomorrow: not due today, so still early.
+    expect(schedule(card('2026-12-17T00:00:00Z'), 5, now, todayEnd).early).toBe(true);
+  });
+
+  it('starts a card forgotten early again at 1 day, as SM-2 does', () => {
+    expect(schedule(card('2026-12-20T09:00:00Z'), 1, now, todayEnd)).toEqual({
+      easeFactor: 1.96,
+      intervalDays: 1,
+      repetitions: 0,
+      dueAt: new Date('2026-12-17T10:00:00Z'),
+      early: false,
+    });
   });
 });

@@ -3,12 +3,14 @@ import { CurrentUser } from '@nestjs/authentication';
 import {
   cardIdSchema,
   reviewQueueQuerySchema,
+  submitReviewQuerySchema,
   submitReviewSchema,
   type PublicUser,
   type ReviewQueueDto,
   type ReviewQueueQuery,
   type ReviewResultDto,
   type SubmitReviewInput,
+  type SubmitReviewQuery,
 } from 'core';
 import { TimeZones } from '../common/time-zones.ts';
 import { ReviewService } from './review.service.ts';
@@ -28,13 +30,16 @@ export class ReviewController {
     return this.review.queue(user.id, query.tz);
   }
 
-  // POST /api/review/:cardId { grade } : 201, a review was recorded.
+  // POST /api/review/:cardId?tz=Asia/Kolkata { grade } : 201, a review was recorded. The time zone
+  // tells a card due today from one reviewed early (extra practice), whose schedule stays.
   @Post(':cardId')
-  grade(
+  async grade(
     @CurrentUser() user: PublicUser,
     @Param('cardId', { schema: cardIdSchema }) cardId: string,
+    @Query({ schema: submitReviewQuerySchema }) query: SubmitReviewQuery,
     @Body({ schema: submitReviewSchema }) body: SubmitReviewInput,
   ): Promise<ReviewResultDto> {
-    return this.review.review(user.id, cardId, body.grade);
+    await this.timeZones.check(query.tz);
+    return this.review.review(user.id, cardId, body.grade, query.tz);
   }
 }

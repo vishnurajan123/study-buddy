@@ -318,3 +318,58 @@ Found in the browser test: Next 16 with `cacheComponents` keeps a page you leave
 ### 6.5 Tests
 
 Browser (headless Edge, real API, no model calls), 20/20: no documents -> the upload empty state; hero "3 cards to review today", "About 2 minutes", "1 of them is extra practice for Glycolysis"; the stack shows the first queued card ("Card 1 of 3"); Biology opens first (it holds the weak topic): "Glycolysis 30% Needs work", "Osmosis Not studied"; the callout links to the waiting practice quiz; the picker switches to Chemistry ("Acids 85%"); streak 2 with the two days before today filled; last quiz "0/2 answered, practice on Glycolysis"; both documents Ready with pages and topics; nothing wider than 375 px; Start review opens /review on card 1 at once; after grading all three, Today (by the sidebar, no reload) says "All done for today", streak 3 including today, Glycolysis 66% (no longer weak), Osmosis 65%, no callout.
+
+## Step 7: checkpoint
+
+The SRS checkpoint: answer one topic wrong over several days and see its cards come back more often, and new questions appear. Run as a script (`checkpoint-6.ts`, not in the repo): the whole app in one process with a clock it can move forward a day at a time, the real AI providers, a fresh upload of `Cellular_respiration.pdf`, its own queue prefix. Topic T (the one with the most excerpts) gets 8 hand-written cards: 6 always graded Forgot, 2 always Easy. Topic U gets 3 cards, always Good. Hand-written cards cost no tokens; only the topics call and the practice quizzes use the models.
+
+### 7.1 Round 1: the loop worked, three problems did not
+
+The weak topic's forgotten cards came back every day, U's went away for 6 days, extra cards appeared, and the model made a practice quiz on day 0 and on day 1, easy, from unused excerpts. But:
+
+1. **Practising early pushed cards away.** T's two Easy cards, shown early as extra practice on days 2 and 3, went 6 -> 16 -> 45 days. SM-2 assumes every review happens on the due day; an early review fed to it as if on time multiplies the interval again. The more a student practised a weak topic, the longer its cards disappeared.
+2. **The reference list was a topic.** 7 of the PDF's 18 chunks are its bibliography. The topics model made them a topic, and it was the biggest one, so the script picked it. Its practice quizzes asked for DOIs and publication years. The cards and quiz prompts already say "skip reference lists", but that cannot help when every excerpt the model gets is one.
+3. **The wrong language.** Every topic of the English PDF came out in Norwegian ("Glykolyse", "Referanser"), and the second practice quiz followed the topic names into Norwegian. The chunks hold no Norwegian at all (checked in the database). The prompts said "the same language as the excerpts"; this was the second drift (Groq once wrote German topics in Phase 5).
+
+### 7.2 The fixes
+
+**Early reviews keep their schedule** (`sm2.ts` `schedule()`). A card not due until after the student's today:
+- remembered (grade 3 or more): interval, ease, repetitions and due date stay as they were. The review is still saved and still moves the topic's mastery.
+- forgotten: SM-2 as usual, back tomorrow. Forgetting is news whenever it happens.
+
+"Today" is the student's day, so `POST /review/:cardId` now takes `?tz=` like the queue (the client sends the browser's zone; UTC when missing), checked by `TimeZones.check`. The result says `early: true` when the schedule stayed. Anki does the same for cards studied ahead in a filtered deck.
+
+One test had to change: "the same card graded twice at once" used two Goods, and the second Good is now an early review that changes nothing, so it could no longer show a lost update. It now uses two Forgots: ease 2.5 -> 1.96 -> 1.42; a lost update would leave 1.96.
+
+**Reference lists get no topic** (`src/ingestion/reference-list.ts`). Ingestion counts things that appear in citations and almost never in study text, per 1,000 characters: DOIs, ISBN/PMID/Bibcode/S2CID, "Retrieved"/"Archived from", links, "et al.", a year in brackets, "pp. 12". Measured on the 167 eval chunks before choosing the line:
+
+| Chunks | Markers per 1,000 characters |
+| --- | --- |
+| Study text (73) | 0 to 2.1 |
+| Reference lists (94) | 7 to 30 |
+
+Nothing falls in between, so the line is 5 (and at least 3 markers, so a short note citing one source stays a note). Flagged chunks are left out of the topics call and saved with no topic. Cards and quizzes read a topic's chunks, so they never see them; search and chat still do ("who wrote the 2008 paper?" still finds them). No new column: the rule runs again whenever a document is processed. Documents processed before this keep their reference topic until they are processed again.
+
+**English is named** (`src/generation/language.ts`). In English text, small words such as "the", "of", "and" and "is" make up about a third of all words (eval study chunks: 0.26 to 0.46); in Norwegian or German they are under a tenth. When the excerpts are clearly English (share at least 0.15, at least 30 words), the last line of the topics, cards and quiz prompts says "The excerpts above are in English. Write ... in English, even where a name or title above is in another language." Otherwise it keeps the general "same language as the excerpts" line. The limit: only English gets named.
+
+### 7.3 Round 2
+
+Same script, with the fixes (and `?tz=` on grades):
+
+| Day | Queue | What happened |
+| --- | --- | --- |
+| 0 | 11 new | T's mastery falls to 0.5388 after 8 answers: weak. Practice quiz made |
+| 1 | 11 due | Practice quiz answered (2/5 right); U goes to 6 days, T7/T8 (Easy) to 6 days; T's six Forgot cards back tomorrow. A second practice quiz (24 hours since the first) |
+| 2 | T: 6 due + 2 extra | T7/T8 as extra practice: **6 days, kept** (was 16). Practice: "one waiting" |
+| 3 | T: 6 due + 2 extra | Same: **6 days, kept** (was 45) |
+
+- 7 of 18 chunks left without a topic; 5 English study topics ("Oxidative phosphorylation and ATP accounting", "Glycolysis pathway and energy yield", ...).
+- Both practice quizzes: 5 questions, all easy (one below the default medium), all in English, all from T's own 3 excerpts.
+- Read beside the excerpts: 8 of 10 clean (supported, right page). One flawed: "29 to 30" with wrong options "28 to 29" and "30 to 31" that overlap the right range, which the prompt already forbids. One debatable: "ATP synthase makes 1 ATP per 3 H+" is what page 6 says, but page 7 of the same notes revises it. The two quizzes repeat facts, because T has only 3 excerpts. These are question-quality limits of the model (Phase 5 measured 48/50), not of the loop.
+- The document took 96 s to be ready (21 s in round 1). The script cannot show which provider answered (Nest's logger is silent in this setup); about two 45 s timeouts before a fallback fits Gemini's known timeouts, but that is not verified.
+
+### 7.4 Tests
+
+- Unit 162 (+10): `schedule()` (due today, early kept for grades 3 to 5, forgotten early resets, due at the first moment of tomorrow counts as early), `isReferenceList` (a reference list, study text with inline citations, a study chunk ending in a few references, a short note citing two sources), `languageReminder` (English, Norwegian, German, too few words).
+- e2e 76 (+2): an early Easy keeps 13 days and the due date while an early Forgot resets to 1; `?tz=US/Eastern` on a grade is 400; a PDF with 4 study pages and 2 reference pages: the reference chunks have no topic but have embeddings. Three full runs in a row passed. The three runs before them each had one timing failure (two tests over the 5 s limit, one practice job that ran twice, likely a stalled job picked up again by another test file's worker); none came back in the next three runs, and the files pass alone.
+- Browser, real API, desktop and 375 px: review 23/23 (new: the extra card graded Good in round 2 kept 13 days and its due date), Today 20/20.

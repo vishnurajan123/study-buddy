@@ -1,4 +1,4 @@
-import { LANGUAGE_REMINDER } from '../topics/grouping.ts';
+import { languageReminder } from '../generation/language.ts';
 import { locate } from '../generation/locate-quote.ts';
 import { CARD_BACK_MAX_CHARS, CARD_FRONT_MAX_CHARS, type CardGeneration } from 'core';
 
@@ -52,7 +52,7 @@ export function cardInstructions(count: number): string {
 
 export function cardPrompt(topic: { name: string; summary: string }, documentTitle: string, excerpts: ExcerptForCards[]): string {
   const blocks = excerpts.map((e, i) => `[Excerpt ${i + 1}] (${pageLabel(e)})\n${e.text.trim()}`);
-  return `Topic: "${topic.name}": ${topic.summary}\nDocument: "${documentTitle}"\n\n${blocks.join('\n\n')}\n\n${LANGUAGE_REMINDER}`;
+  return `Topic: "${topic.name}": ${topic.summary}\nDocument: "${documentTitle}"\n\n${blocks.join('\n\n')}\n\n${languageReminder(excerpts.map((e) => e.text))}`;
 }
 
 function pageLabel(e: { pageStart: number; pageEnd: number }): string {

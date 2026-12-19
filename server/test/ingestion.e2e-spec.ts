@@ -119,6 +119,24 @@ describe('Ingestion (e2e)', () => {
     expect(list.find((d) => d.id === doc.id)!.topicCount).toBe(2);
   });
 
+  it('leaves the reference list out of topics, but keeps it searchable (Phase 6 checkpoint)', async () => {
+    const sentence = 'The Krebs cycle oxidises acetyl-CoA to carbon dioxide and makes NADH for the electron chain. ';
+    const reference = '12. Smith J, Jones K (2008). "Cell respiration". J Biol. 4 (2): 1-9. doi:10.1016/j.jb.2008.01.001. PMID 1234567.';
+    const pdf = makePdf([
+      ...Array.from({ length: 4 }, () => Array.from({ length: 25 }, () => sentence)),
+      ...Array.from({ length: 2 }, () => Array.from({ length: 25 }, () => reference)),
+    ]);
+    const doc = await waitUntilProcessed((await upload(pdf, 'krebs-with-references.pdf')).id);
+    const rows = await chunksOf(doc.id);
+    const references = rows.filter((r) => r.topicId === null);
+
+    expect(references.length).toBeGreaterThan(0);
+    expect(references.every((r) => r.text.includes('doi:10.1016'))).toBe(true);
+    expect(references.every((r) => r.embedding.length === 384)).toBe(true); // still searchable
+    expect(rows[0]!.topicId).not.toBeNull(); // the study text has its topics
+    expect(doc.topics.reduce((sum, t) => sum + t.chunkCount, 0)).toBe(rows.length - references.length);
+  });
+
   it('keeps the document ready, without topics, when every language model fails', async () => {
     const pdf = makePdf([[`Notes about osmosis and diffusion. ${FAIL_TOPICS_MARKER}`]]);
     const doc = await waitUntilProcessed((await upload(pdf, 'no-topics.pdf')).id);
