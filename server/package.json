@@ -18,6 +18,7 @@
     "db:studio": "drizzle-kit studio",
     "db:create": "bun src/db/create.ts",
     "models:download": "bun src/embeddings/download.ts",
+    "demo:seed": "bun src/demo/seed.ts",
     "eval": "bun eval/run.ts"
   },
   "dependencies": {

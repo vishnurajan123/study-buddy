@@ -75,6 +75,7 @@ Run `bun install` at the root; run everything else inside the package folder.
 | server | `bun run db:generate` / `db:migrate` | Drizzle migrations (from Phase 1) |
 | server | `bun run db:migrate:deploy` | Apply migrations without dev tools (the Docker image runs this) |
 | server | `bun run models:download` | Download both local AI models into `server/models` |
+| server | `bun run demo:seed` | Create the shared demo account named by `DEMO_EMAIL` ("Try the demo" on the login page) |
 | server | `bunx nest g module <name>` | Generate a NestJS module/controller/service |
 | client | `bun run dev` | Next.js on :3000 |
 | client | `bun run typecheck` / `lint` / `build` | tsc, oxlint (Next.js + React + a11y rules), production build |

@@ -39,12 +39,18 @@ export async function register(input: RegisterInput): Promise<AuthResult> {
   return signIn('/auth/register', body.data);
 }
 
+// The shared demo account (Phase 7): the API gives a token for it without a password, so there
+// are no demo credentials to type, show or keep secret. Same cookie as a normal login.
+export async function loginDemo(): Promise<AuthResult> {
+  return signIn('/auth/demo');
+}
+
 // The browser cannot delete an httpOnly cookie itself, so logging out is a server call too.
 export async function logout(): Promise<void> {
   (await cookies()).delete(SESSION_COOKIE);
 }
 
-async function signIn(path: string, body: LoginInput | RegisterInput): Promise<AuthResult> {
+async function signIn(path: string, body?: LoginInput | RegisterInput): Promise<AuthResult> {
   try {
     const { data } = await api.post(path, body);
     const auth = authResponseSchema.parse(data);

@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { CurrentUser, Public } from '@nestjs/authentication';
 import {
   loginSchema,
+  type DemoStatus,
   registerSchema,
   type AuthResponse,
   type LoginInput,
@@ -29,6 +30,21 @@ export class AuthController {
   @HttpCode(200) // logging in creates nothing, so 200 instead of POST's default 201
   login(@Body({ schema: loginSchema }) body: LoginInput): Promise<AuthResponse> {
     return this.auth.login(body);
+  }
+
+  // The shared demo account (Phase 7): whether there is one, and a token for it. Public: the
+  // visitor has no account. Anyone can get this token on purpose; see src/demo/demo-account.ts.
+  @Public()
+  @Get('demo')
+  demoStatus(): Promise<DemoStatus> {
+    return this.auth.demoStatus();
+  }
+
+  @Public()
+  @Post('demo')
+  @HttpCode(200)
+  demo(): Promise<AuthResponse> {
+    return this.auth.demo();
   }
 
   // Not @Public(): the global guard requires a valid token, and @CurrentUser() is

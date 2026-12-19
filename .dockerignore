@@ -18,6 +18,8 @@ server/storage
 docs
 **/*.md
 
-# Tests and the search evaluation (with its PDFs) are not part of the running app.
+# Tests and the search evaluation are not part of the running app, except the eval's PDFs: the
+# demo account's notes (src/demo/seed.ts).
 server/test
-server/eval
+server/eval/*
+!server/eval/documents

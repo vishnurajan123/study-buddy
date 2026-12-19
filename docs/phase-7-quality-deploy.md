@@ -178,3 +178,41 @@ docker compose -f docker-compose.prod.yml down              # add -v to delete i
 ```
 
 It reads the API keys and `JWT_SECRET` from `server/.env`; the database and Redis addresses are replaced with the containers' own.
+
+## Step 5: demo account
+
+An employer opening the link should see the app working in one click, without signing up or waiting for a PDF to be processed. So the deploy carries a shared demo account with notes, cards and some history already in it.
+
+### 5.1 One click, no password
+
+The plan said "credentials on the login page". What was built is simpler and safer: a **Try the demo** button.
+
+- `POST /api/auth/demo` (public) answers like a login, with a token for the account named by `DEMO_EMAIL`. 404 when there is none.
+- The demo user is created with a random password that is thrown away. There is no demo password to configure, show, leak or change.
+- `GET /api/auth/demo` says whether the demo exists. The login page asks at request time (`connection()` in `components/login/demo-offer.tsx`, inside `<Suspense>`). Without that, Next would ask once at build time, when no API is running, and never show the box.
+- The button calls the `loginDemo` Server Action, which sets the same httpOnly cookie as a normal login. A secondary button: "Log in" stays the one primary button.
+
+Anyone can get this token, on purpose. So the account must survive its visitors: the API refuses (403) to **delete or rename** the demo account's documents, with a message that says why and suggests creating an account (`src/demo/demo-account.ts`). Deleting a document removes its topics, cards and history, so that is the one action that could empty the demo for the next visitor. Cards can still be added, edited and reported, and new notes uploaded: that is the part worth trying.
+
+### 5.2 The seed: `bun run demo:seed`
+
+`src/demo/seed.ts` does nothing without `DEMO_EMAIL` or when the account exists (`--reset` deletes it and starts again). The API image runs it after the migrations and before the API, so a fresh deploy gets a demo on its first start. A failed seed removes the half-made account and the API starts anyway.
+
+What it makes, all through the app's own services and the real models:
+
+1. Two of the eval PDFs (Wikipedia, CC BY-SA 4.0): Cellular respiration and Photosynthesis, through the real pipeline (excerpts, embeddings, topics).
+2. Flashcards for four topics (three from the first article, one from the second).
+3. Five of the last six days of review (day 5 skipped, so the activity chart shows a gap and the streak is 4). One topic, the third, is the "weak" one: its cards are mostly graded Forgot.
+4. Two days ago, a 10-question quiz on a strong topic and the weak one: right on the first, wrong on the second. Its mastery drops to 0.2, so the app asks for a practice quiz, which the seed waits for.
+
+**How the past is made.** Spaced review is all about dates, and the services take "now" from the `Clock` (Phase 6). The seed runs in its own process (a Nest application context, like `bun run eval`) and replaces its own Clock's `now()` with "4 pm UTC, N days ago" for each simulated day. The running API is a different process, so its clock is never touched. It is the same trick the e2e tests use (`TestClock`), but without `@nestjs/testing`, which is a dev tool and not in the image.
+
+**Free-tier pacing.** Groq allows 8,000 tokens a minute, and cards or a quiz use about 5,000. The seed waits 30 s between model calls. It took **240 s** in the container (1 GB, 2 CPUs) and never came near the memory limit. It runs before the API, not beside it, because two processes with the models loaded would not fit.
+
+### 5.3 Checked
+
+- e2e `test/demo.e2e-spec.ts`: not offered before the user exists, token without a password after, delete and rename 403 while pasting notes still works. The security sweep's route table has the two new public routes.
+- A fresh production stack (`down -v`, then `up --build`) seeded in 240 s: 2 documents, 17 cards, reviews on 5 days, 6 cards due today, the weak topic at 20% with a practice quiz waiting.
+- Browser through the web container, at 1440 and 375 px (13/13 each): the demo box on the login page, one click to Today (6 cards to review, 4-day streak, "Needs work" on the weak topic, the waiting practice quiz), the refused delete's message, Review opening with the due cards, nothing past the screen's edge.
+
+To recreate the demo on a deployed API: delete the user and restart the service, or run `bun run demo:seed --reset` there.

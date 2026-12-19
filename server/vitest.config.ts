@@ -19,6 +19,8 @@ export default defineConfig({
       GEMINI_API_KEY: 'test-not-a-real-key',
       GROQ_API_KEY: '',
       OPENROUTER_API_KEY: '',
+      // The shared demo account (src/demo); test/demo.e2e-spec.ts creates and deletes it.
+      DEMO_EMAIL: 'demo@studybuddy.test',
     },
   },
 });

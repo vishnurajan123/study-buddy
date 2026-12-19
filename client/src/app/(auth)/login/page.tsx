@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Suspense } from 'react';
+import { DemoOffer } from '@/components/login/demo-offer';
 import { LoginForm } from '@/components/login/login-form';
 
 export const metadata: Metadata = { title: 'Log in' };
@@ -13,6 +15,10 @@ export default function LoginPage() {
         <p className="text-ink-secondary">Log in to see what is due for review today.</p>
       </div>
       <LoginForm />
+      {/* Asks the API at request time; nothing shows until it answers, or if there is no demo. */}
+      <Suspense fallback={null}>
+        <DemoOffer />
+      </Suspense>
       <p className="text-body-sm text-ink-secondary">
         New to Study Buddy?{' '}
         <Link href="/register" className="text-label text-pen hover:underline">

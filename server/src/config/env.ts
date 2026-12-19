@@ -34,6 +34,7 @@ export const envSchema = z
     QUEUE_PREFIX: optional(z.string().regex(/^[a-z0-9_-]+$/i, 'QUEUE_PREFIX: letters, digits, _ and - only')),
     INGESTION_RECOVERY: optional(z.enum(['on', 'off'])),
     LOG_FORMAT: optional(z.enum(['json', 'pretty'])),
+    DEMO_EMAIL: optional(z.email('DEMO_EMAIL must be an email address')), // the shared demo account (src/demo)
   })
   // The app answers with whichever models have keys (src/llm/llm.models.ts); with none, nothing
   // that needs a model can work. OpenRouter needs its model name too (its free list changes).

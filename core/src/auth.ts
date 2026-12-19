@@ -36,3 +36,8 @@ export const authResponseSchema = z.object({
   user: publicUserSchema,
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
+
+// GET /auth/demo (Phase 7): whether this server has the shared demo account, so the login page
+// knows to offer "Try the demo".
+export const demoStatusSchema = z.object({ available: z.boolean() });
+export type DemoStatus = z.infer<typeof demoStatusSchema>;

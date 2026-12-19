@@ -1,4 +1,5 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import { PasswordHasher, type TokenService } from '@nestjs/authentication';
 import type { User } from '../db/schema.ts';
 import type { UsersService } from '../users/users.service.ts';
@@ -11,6 +12,7 @@ describe('AuthService', () => {
   let users: { findByEmail: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
   let tokens: { issue: ReturnType<typeof vi.fn> };
   let service: AuthService;
+  let env: Record<string, string | undefined>;
 
   const makeUser = (passwordHash: string): User => ({
     id: '6f1d2a3b-0000-4000-8000-000000000001',
@@ -22,7 +24,9 @@ describe('AuthService', () => {
   beforeEach(() => {
     users = { findByEmail: vi.fn(), create: vi.fn() };
     tokens = { issue: vi.fn().mockResolvedValue({ accessToken: 'signed.jwt.token', expiresIn: 3600 }) };
-    service = new AuthService(users as unknown as UsersService, hasher, tokens as unknown as TokenService);
+    env = {};
+    const config = { get: (key: string) => env[key] } as unknown as ConfigService;
+    service = new AuthService(users as unknown as UsersService, hasher, tokens as unknown as TokenService, config);
   });
 
   describe('register', () => {
@@ -73,6 +77,30 @@ describe('AuthService', () => {
       await expect(service.login({ email: 'nobody@example.com', password: 'whatever1' })).rejects.toThrow(
         'Invalid email or password',
       );
+    });
+  });
+
+  describe('demo', () => {
+    it('is not available, and refuses, without DEMO_EMAIL', async () => {
+      expect(await service.demoStatus()).toEqual({ available: false });
+      await expect(service.demo()).rejects.toThrow(NotFoundException);
+      expect(users.findByEmail).not.toHaveBeenCalled();
+    });
+
+    it('is not available while the demo user does not exist yet', async () => {
+      env.DEMO_EMAIL = 'Demo@Example.com';
+      users.findByEmail.mockResolvedValue(undefined);
+      expect(await service.demoStatus()).toEqual({ available: false });
+      expect(users.findByEmail).toHaveBeenCalledWith('demo@example.com');
+    });
+
+    it('issues a token for the demo user without a password', async () => {
+      env.DEMO_EMAIL = 'ann@example.com';
+      users.findByEmail.mockResolvedValue(makeUser('hash nobody knows the password of'));
+      expect(await service.demoStatus()).toEqual({ available: true });
+      const result = await service.demo();
+      expect(result.accessToken).toBe('signed.jwt.token');
+      expect(result.user.email).toBe('ann@example.com');
     });
   });
 });

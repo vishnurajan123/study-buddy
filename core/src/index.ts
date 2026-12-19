@@ -2,10 +2,12 @@
 // Keep it free of React, NestJS, Drizzle and DOM/Node APIs.
 export {
   authResponseSchema,
+  demoStatusSchema,
   loginSchema,
   publicUserSchema,
   registerSchema,
   type AuthResponse,
+  type DemoStatus,
   type LoginInput,
   type PublicUser,
   type RegisterInput,

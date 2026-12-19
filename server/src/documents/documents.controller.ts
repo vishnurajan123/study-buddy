@@ -12,6 +12,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
+import { ConfigService } from '@nestjs/config';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { StoredUpload } from '@nestjs/storage';
 import {
@@ -26,6 +27,7 @@ import {
   type RenameDocumentInput,
   type UploadFields,
 } from 'core';
+import { assertNotDemo } from '../demo/demo-account.ts';
 import { DocumentsService } from './documents.service.ts';
 import { documentUploadOptions } from './upload.ts';
 
@@ -36,7 +38,10 @@ const id = { schema: documentIdSchema };
 // /api/documents. No @Public(): the global guard requires a valid token on every route here.
 @Controller('documents')
 export class DocumentsController {
-  constructor(private readonly documents: DocumentsService) {}
+  constructor(
+    private readonly documents: DocumentsService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Get()
   list(@CurrentUser() user: PublicUser): Promise<DocumentDto[]> {
@@ -75,6 +80,7 @@ export class DocumentsController {
     @Param('id', id) docId: string,
     @Body({ schema: renameDocumentSchema }) body: RenameDocumentInput,
   ): Promise<DocumentDto> {
+    assertNotDemo(this.config, user, 'renamed');
     return this.documents.rename(user.id, docId, body.title);
   }
 
@@ -89,6 +95,7 @@ export class DocumentsController {
   @Delete(':id')
   @HttpCode(204) // 204 No Content: done, nothing to send back
   remove(@CurrentUser() user: PublicUser, @Param('id', id) docId: string): Promise<void> {
+    assertNotDemo(this.config, user, 'deleted');
     return this.documents.remove(user.id, docId);
   }
 }

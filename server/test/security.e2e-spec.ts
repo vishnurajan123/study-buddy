@@ -57,6 +57,8 @@ describe('Security: one user cannot reach another user\'s data (NFR-9)', () => {
     { method: 'GET', path: '/api/health', kind: 'open' },
     { method: 'POST', path: '/api/auth/register', kind: 'open' },
     { method: 'POST', path: '/api/auth/login', kind: 'open' },
+    { method: 'GET', path: '/api/auth/demo', kind: 'open' },
+    { method: 'POST', path: '/api/auth/demo', kind: 'open' }, // a token for the shared demo account, on purpose (test/demo.e2e-spec.ts)
     { method: 'GET', path: '/api/auth/me', kind: 'own', url: () => '/auth/me', status: 200 },
 
     { method: 'GET', path: '/api/documents', kind: 'own', url: () => '/documents', status: 200 },

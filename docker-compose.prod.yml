@@ -44,6 +44,7 @@ services:
       STORAGE_DIR: /data/storage
       QUEUE_PREFIX: prod
       INGESTION_RECOVERY: 'on'
+      DEMO_EMAIL: demo@studybuddy.local # seeded on first start (src/demo/seed.ts)
       ONNX_MEMORY_ARENA: ${ONNX_MEMORY_ARENA:-off} # to compare: ONNX_MEMORY_ARENA=on docker compose ... up -d
     volumes:
       - storage:/data

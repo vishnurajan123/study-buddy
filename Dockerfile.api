@@ -40,5 +40,8 @@ USER bun
 WORKDIR /app/server
 EXPOSE 3001
 
-# Migrations first; `exec` then replaces the shell with the API, so stop signals reach it directly.
-CMD ["sh", "-c", "bun src/db/migrate.ts && exec bun src/main.ts"]
+# Migrations first, then the demo account (only with DEMO_EMAIL and only once; a failed seed
+# does not stop the API), then the API. It runs after the seed, not beside it: two processes
+# with the AI models loaded would not fit in 1 GB. `exec` replaces the shell with the API, so
+# stop signals reach it directly.
+CMD ["sh", "-c", "bun src/db/migrate.ts && (bun src/demo/seed.ts || echo 'Demo seed failed; starting without it.') && exec bun src/main.ts"]
