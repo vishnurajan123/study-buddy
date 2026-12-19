@@ -76,3 +76,29 @@ Next 16.5 note: the error component's prop is now `retry` (re-fetch and re-rende
 - documents list 500, then Try again; a topic that exists but answers 500 shows "Could not load the topic" (not "does not exist"), and Try again shows it.
 
 A temporary page that throws while rendering showed `error.tsx` with the sidebar (the page was deleted afterwards). The Review (23/23) and Today (20/20) flows still pass.
+
+## Step 3: every page at 375 px (NFR-13)
+
+### 3.1 How it was checked
+
+`mobile-sweep` (headless Edge at 375 x 812 with touch-style emulation, real API, a temporary user seeded straight into the database: a 12-page document with a long title, two topics, cards with and without a source, a reported card, a quiz with one answered question, one card due) opens every page and every dialog:
+
+- logged out: login, register;
+- Today, Documents (row menu, Rename, Delete, Topics, Paste notes), a topic page (Add a card, Edit card, the source behind a p.N tag), study mode (both sides), Quizzes, a quiz (before and after answering), Review (both sides), Ask (empty, after one real question, with the source panel open).
+
+For each view two checks: the page must not scroll sideways (`scrollWidth <= 375`), and no visible element may stick out past the screen's edge unless a scrolling or clipping container holds it (the documents table scrolls inside its own box on purpose). Then a screenshot, read by eye: a check like this cannot see a button hidden under another one.
+
+The same sweep at 1440 px guards against breaking the desktop layout while fixing the phone one.
+
+### 3.2 What it found
+
+| Problem | Cause | Fix |
+|---|---|---|
+| Today was 549 px wide | The page grid had no columns set on phones, so its one implicit column sized itself to its widest content (a long document title). Grid items do not shrink below their content unless told to. | `grid-cols-1`, which Tailwind writes as `repeat(1, minmax(0, 1fr))`: a column that may shrink to 0 and fills the width. The same guard went on the quiz topic picker's list. |
+| Quizzes and Documents were missing from the phone nav | The links were one scrolling row; at 375 px the last two sat past the right edge, with nothing showing that the row scrolls. | Phones get five equal tabs, an icon over a short label ("Ask" for "Ask your notes"). Wide screens keep the Figma sidebar rows. Both labels are in the page; `display: none` hides one per screen size, and also keeps it from screen readers. |
+
+The first fix is the web version of a React Native habit: in RN a `flex: 1` child already shrinks; on the web, flex and grid items start with `min-width: auto` (never narrower than their content), so `min-w-0` or `minmax(0, 1fr)` is needed wherever long text sits inside.
+
+A test-only note: opening a dialog in the same instant another one is closed can fail, because `<dialog>`'s close event (which resets the page's state) arrives a moment after `close()`. A person cannot click that fast; the sweep waits 300 ms.
+
+Results: 45/45 at 375 px, 45/45 at 1440 px; the Review, Today and error flows still pass.

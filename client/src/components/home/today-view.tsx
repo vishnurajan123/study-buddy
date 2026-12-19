@@ -31,8 +31,10 @@ export function TodayView() {
   return (
     <>
       <ReviewHero dashboard={d} />
-      {/* items-start: each panel is as tall as its content (a grid stretches items to the row by default). */}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      {/* items-start: each panel is as tall as its content (a grid stretches items to the row by default).
+          grid-cols-1 on phones = one column of minmax(0, 1fr): without it the implicit column grows to
+          the widest content (a long document title), and the page scrolled sideways at 375 px. */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <TopicMastery topics={d.topics} practiceQuizzes={d.practiceQuizzes} />
         <div className="flex flex-col gap-6">
           <StreakPanel streak={d.streak} activity={d.activity} />
@@ -49,7 +51,7 @@ function TodaySkeleton() {
   return (
     <div aria-label="Loading today" className="flex flex-col gap-6">
       <div className="h-[260px] animate-pulse rounded-xl bg-sunken" />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="h-[420px] animate-pulse rounded-lg bg-sunken" />
         <div className="h-[420px] animate-pulse rounded-lg bg-sunken" />
       </div>

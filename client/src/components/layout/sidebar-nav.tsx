@@ -7,6 +7,7 @@ import { MaskIcon as NavIcon } from '@/components/ui/mask-icon';
 // The sidebar links, styled like the Figma "Nav item" (Default / Active).
 type NavItem = {
   label: string;
+  short?: string; // the label on phones, where five tabs share 375 px
   icon: string;
   href?: string; // no href = not built yet (the phase in `soon` adds it)
   soon?: string;
@@ -15,14 +16,27 @@ type NavItem = {
 
 const NAV: NavItem[] = [
   { label: 'Today', href: '/', icon: '/icons/home.svg' },
-  { label: 'Ask your notes', href: '/ask', icon: '/icons/chat.svg' },
+  { label: 'Ask your notes', short: 'Ask', href: '/ask', icon: '/icons/chat.svg' },
   { label: 'Review', href: '/review', icon: '/icons/cards.svg' },
   { label: 'Quizzes', href: '/quizzes', icon: '/icons/quiz.svg', also: ['/quizzes/'] },
   { label: 'Documents', href: '/documents', icon: '/icons/docs.svg', also: ['/topics/'] },
 ];
 
 
-const ROW = 'flex h-10 shrink-0 items-center gap-3 rounded-md px-3 text-body whitespace-nowrap';
+// Phones: five equal tabs, icon over a short label (a scrolling row hid Quizzes and Documents past
+// the right edge at 375 px). Wide screens (lg): the Figma sidebar rows, icon beside the label.
+const ROW =
+  'flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-caption whitespace-nowrap lg:h-10 lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:py-0 lg:text-body';
+
+// One label per screen size; display:none keeps the other out of what screen readers read too.
+function Label({ item }: { item: NavItem }) {
+  return (
+    <>
+      <span className="lg:hidden">{item.short ?? item.label}</span>
+      <span className="hidden flex-1 lg:inline">{item.label}</span>
+    </>
+  );
+}
 
 export function SidebarNav() {
   // usePathname() is the current URL path, e.g. '/documents'. It needs the browser's router,
@@ -38,7 +52,7 @@ export function SidebarNav() {
 export function NavList({ pathname }: { pathname: string | null }) {
   return (
     <nav aria-label="Main">
-      <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+      <ul className="grid grid-cols-5 gap-1 lg:flex lg:flex-col">
         {NAV.map((item) => {
           if (!item.href) {
             // Not built yet: shown so the app's shape is visible, but not a link.
@@ -46,8 +60,8 @@ export function NavList({ pathname }: { pathname: string | null }) {
               <li key={item.label}>
                 <span aria-disabled className={`${ROW} cursor-default text-ink-tertiary`} title={`Coming in ${item.soon}`}>
                   <NavIcon src={item.icon} className="opacity-60" />
-                  <span className="flex-1">{item.label}</span>
-                  <span className="rounded-full bg-sunken px-[7px] py-px text-caption text-ink-tertiary">Soon</span>
+                  <Label item={item} />
+                  <span className="hidden rounded-full lg:inline bg-sunken px-[7px] py-px text-caption text-ink-tertiary">Soon</span>
                 </span>
               </li>
             );
@@ -67,7 +81,7 @@ export function NavList({ pathname }: { pathname: string | null }) {
                 }`}
               >
                 <NavIcon src={item.icon} className={active ? 'text-pen' : ''} />
-                <span className="flex-1">{item.label}</span>
+                <Label item={item} />
               </Link>
             </li>
           );

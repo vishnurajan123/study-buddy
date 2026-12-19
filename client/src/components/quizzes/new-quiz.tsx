@@ -80,7 +80,7 @@ export function NewQuiz() {
         ) : document.isError ? (
           <LoadError error={document.error} onRetry={document.refetch} what="the topics" />
         ) : (
-          <ul className="grid gap-2 sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {document.data.topics.map((topic) => {
               const checked = chosen.has(topic.id);
               return (
