@@ -14,8 +14,10 @@
     "db:ping": "bun src/db/ping.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:migrate:deploy": "bun src/db/migrate.ts",
     "db:studio": "drizzle-kit studio",
     "db:create": "bun src/db/create.ts",
+    "models:download": "bun src/embeddings/download.ts",
     "eval": "bun eval/run.ts"
   },
   "dependencies": {
@@ -42,7 +44,8 @@
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "unpdf": "^3.0.0"
+    "unpdf": "^3.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",

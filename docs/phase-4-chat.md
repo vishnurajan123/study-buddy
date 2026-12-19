@@ -363,6 +363,8 @@ Measured on the eval set (30 questions, `bun run eval`, 2026-12-11):
 | Vector + keyword, fused | 90% (27/30) | 67% (20/30) | 0.77 |
 | **Fused + reranker (now)** | **93% (28/30)** | **90% (27/30)** | **0.91** |
 
+(Phase 7 step 4 changed the reranker to one excerpt per run so it fits in 1 GB: 93% / 83% (25/30) / 0.88. Why: `docs/phase-7-quality-deploy.md` 4.2.)
+
 NFR-2 asks for 80% at @5. The bigger change is @1: the right page is now first for 27 of 30 questions, so the model reads the best excerpt first. 30 questions is a small set: one question is 3 percentage points, so read differences of one or two questions as noise.
 
 Files: `drizzle/0006_keyword_search.sql`, `src/rag/search.service.ts`, `src/rag/fusion.ts`, `src/embeddings/reranker.service.ts`, `src/rag/rewrite.ts`, `src/rag/chat.service.ts`, `eval/run.ts`.

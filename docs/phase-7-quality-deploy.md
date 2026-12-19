@@ -102,3 +102,79 @@ The first fix is the web version of a React Native habit: in RN a `flex: 1` chil
 A test-only note: opening a dialog in the same instant another one is closed can fail, because `<dialog>`'s close event (which resets the page's state) arrives a moment after `close()`. A person cannot click that fast; the sweep waits 300 ms.
 
 Results: 45/45 at 375 px, 45/45 at 1440 px; the Review, Today and error flows still pass.
+
+## Step 4: production build
+
+A deploy runs the app as **images**: a frozen copy of the code, its dependencies and its runtime, built once and started anywhere. In RN terms the image is the signed release build (an `.aab`), and the container is that build installed and running on a device. The host (Railway, step 6) only needs the images and the environment variables.
+
+### 4.1 What was added
+
+| Piece | File | Why |
+|---|---|---|
+| API image | `Dockerfile.api` | Bun runs the TypeScript directly, so there is no build step: install the server's and core's dependencies without dev tools, download both models **into the image** (`bun run models:download`), copy the code. Starts with `bun src/db/migrate.ts && exec bun src/main.ts`, as user `bun`, not root. 1.0 GB, about 130 MB of it the models |
+| Web image | `Dockerfile.web` | Two stages: Bun installs and runs `next build` with `output: 'standalone'`, then only `.next/standalone` (a `server.js` plus the few `node_modules` files the pages use), `.next/static` and `public` go into a plain Node image. 268 MB |
+| What never enters an image | `.dockerignore` | `.env` files first (a container gets its settings from the host, never from a file baked into the image), then `node_modules`, local models and uploads, tests, docs |
+| Run-time API address | `client/src/lib/config.ts` | `NEXT_PUBLIC_*` variables are written into the code when Next builds, so the image would keep the build machine's value. `API_URL` is read when the server runs; `NEXT_PUBLIC_API_URL` stays as the fallback for `client/.env` |
+| Start-up check of the environment | `server/src/config/env.ts` | A Zod schema passed to `ConfigModule.forRoot({ validationSchema })`. A missing `JWT_SECRET`, a 20-character one, a `mysql://` URL or no model key at all stops the app at once with a message naming the variable (never its value), instead of a 500 on the first login. Unit-tested in `env.spec.ts` |
+| JSON logs | `server/src/main.ts` | `LOG_FORMAT=json` (set in the image) makes Nest's `ConsoleLogger` print one JSON object per line: a host's log viewer can filter by level or field. Locally the coloured text stays |
+| Migrations on deploy | `server/src/db/migrate.ts` | `drizzle-kit` is a dev tool and not in the image. drizzle-orm's own migrator applies the same `drizzle/` folder and records it in the same table, so dev and deploy agree on what ran. A failing migration rolls back and the API does not start |
+| Local copy of production | `docker-compose.prod.yml` | Both images, a fresh Postgres and Redis, and the API held to **1 GB and 2 CPUs**, what one Railway trial service gets. Site on http://localhost:3100. Its own project name and volumes: it never touches dev data |
+| CI | `.github/workflows/ci.yml` | Adds the client build, an e2e job with Postgres + Redis as service containers (a fresh random `JWT_SECRET` per run, models cached between runs) and a job that builds both images. Not run yet: the repository has no GitHub remote |
+
+### 4.2 Fitting two AI models in 1 GB
+
+All measured on 2026-12-19 in the API container (Linux, 1 GB, 2 CPUs) unless it says "laptop". Memory is the process's own (anonymous) memory, sampled every second: Docker's "peak" number also counts file cache, which the kernel drops when it needs room, so it fills up to any limit and says little.
+
+Five findings, in the order they came up:
+
+1. **The memory arena.** ONNX Runtime (the C++ engine under transformers.js) keeps memory from one model run for the next. Faster, but it only grows: the two models peaked at 1,556 MB on the laptop with it, 495 MB without. Search quality is the same either way (eval run both ways). Off by default (`session-options.ts`); `ONNX_MEMORY_ARENA=on` brings it back for a machine with room. With the arena on, the container used all of its 1 GB and the second chat answer took 15.6 s.
+
+2. **Threads.** ONNX Runtime starts one thread per CPU it sees, and inside a container it sees the host's 16, not the 2 it may use. The 16 threads then wait for CPU time in turn: reranking 10 excerpts took **31 s**. With 2 threads, 2.6 s. `availableParallelism()` reads the container's limit, so the thread count is set from it, but only when it is lower than the machine's CPU count: on the laptop it counts 16 logical CPUs (two per core), and forcing 16 threads made the eval take minutes per question.
+
+3. **Reranker batch size.** How many (question, excerpt) pairs go through the model in one run:
+
+   | Batch | Peak memory | Time for 10 | Eval @5 | @1 | MRR |
+   |---|---|---|---|---|---|
+   | 8 (before) | 1,045 MB | 3.1 s | 28/30 | 27/30 | 0.91 |
+   | 4 | 895 MB | 1.7 s | 28/30 | 26/30 | 0.89 |
+   | 2 | 608 MB | 1.4 s | 28/30 | 25/30 | 0.88 |
+   | 1 (now) | 594 MB | 2.0 s | 28/30 | 25/30 | 0.88 |
+
+   Why the score depends on the batch at all: a `q8` model turns each step's numbers into 8-bit integers with a scale taken from the whole batch, padding included, so an excerpt scores slightly differently next to other excerpts. Batch 1 scores each excerpt on its own, the same way every time. Batch 8's two extra first places are partly that noise, and batch 8 alone does not fit. The top 5, which the answer is written from, finds the right page for the same 28 of 30 questions.
+
+4. **Embedding batch size.** The memory problem that was left after the first three: a worst case of two PDFs processing at once while two chat questions came in reached **999 to 1,006 MB** (in the run checked, the container hit its limit 563 times and swapped about 100 MB). Measuring each stage alone showed the steady parts (app about 90 MB, embedding model about 60 MB, reranker about 380 MB once used) plus one embedding run of 16 chunks taking about 370 MB more while it runs. 48 chunks: batch 16 peaked at 596 MB in 13.5 s, batch 8 at 446 MB in 11.7 s, **batch 4 at 332 MB in 12.0 s**, so 4. New vectors differ very slightly (the same `q8` effect), so the eval was rerun after re-processing its PDFs: reranked results unchanged (@5 93%, @1 83%, MRR 0.88), vector search alone 87% at @5 (was 83%).
+
+5. **One model run at a time** (`one-at-a-time.ts`). Without it, a chat reranking while a document embedded fought for the same 2 CPUs: the first word took about 20 s. A promise chain now lets one run go at a time, taken per embedding batch and per reranking call, so a question waits for at most one batch: 7.5 to 15 s under that worst case, instead of about 20.
+
+Two things tried and dropped because the numbers did not move: `MALLOC_ARENA_MAX=2` (a glibc setting that often helps native libraries; 735 vs 763 MB) and `bun --smol` (a more eager garbage collector; 1,006 vs 999 MB). Processing one document at a time instead of two was also tried: 745 MB with one, 679 MB with two, so the original 2 stays.
+
+**Result** (`docker-compose.prod.yml`, real models):
+
+| | Before step 4 | Now |
+|---|---|---|
+| Worst case (two uploads + two chats at once) | over 1 GB (limit hit, swapping) | 679 MB, limit never hit, no swap |
+| Chat, first word, nothing else running | 5.3 to 8.0 s (no CPU limit, batch 8) | 2.7 s for the first question (loads the reranker), then 1.7 and 1.8 s |
+| Chat, first word, during two uploads | about 20 s | 7.5 and 15.4 s (two questions) |
+| Upload of a 10-page PDF until ready | | 8.5 s when the topics model answers at once |
+
+NFR-4 (first word within 3 s) holds when the API is not processing a document.
+
+### 4.3 What the free models do to a demo
+
+Not caused by this step, but seen while measuring and worth knowing before step 6:
+
+- Gemini's free tier ran out of quota or timed out (45 s, twice) on most runs today. Topics wait for that before Groq is tried, so an upload can take 90 s instead of 9.
+- Groq's free tier allows 8,000 tokens a minute; one chat answer uses about 2,500. A visitor asking four questions inside a minute gets a 429 from Groq, the fallback (Gemini) is slow, and Next's proxy gives up at 30 s: the fourth question fails with an error.
+- When every model fails, a document is ready without topics (Photosynthesis once got 0 topics in a stress run): "Find topics" retries it.
+
+### 4.4 Try it
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build     # first build ~5 min (dependencies, models)
+# http://localhost:3100  (API health: http://localhost:3101/api/health)
+docker compose -f docker-compose.prod.yml logs -f api       # JSON log lines
+docker stats                                                # memory per container
+docker compose -f docker-compose.prod.yml down              # add -v to delete its database too
+```
+
+It reads the API keys and `JWT_SECRET` from `server/.env`; the database and Redis addresses are replaced with the containers' own.

@@ -5,6 +5,7 @@ on:
   pull_request:
 
 jobs:
+  # Typecheck, lint and unit tests: no database needed.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -20,5 +21,55 @@ jobs:
         run: |
           (cd server && bun run lint)
           (cd client && bun run lint)
-      - name: Test
+      - name: Unit tests
         run: cd server && bun run test
+      - name: Client production build
+        run: cd client && bun run build
+
+  # End-to-end tests against a real Postgres (with pgvector) and Redis, the same images as
+  # docker-compose.yml. GitHub starts them as "service containers" next to the job.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg19-trixie
+        env:
+          POSTGRES_USER: studybuddy
+          POSTGRES_PASSWORD: studybuddy # a throwaway database that lives as long as this job
+          POSTGRES_DB: studybuddy
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U studybuddy" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://studybuddy:studybuddy@localhost:5433/studybuddy
+      REDIS_URL: redis://localhost:6379
+      WEB_ORIGIN: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      # A new random signing key per run: nothing secret is stored in the repository.
+      - name: JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      # The two local models (~126 MB) are kept between runs instead of downloaded every time.
+      - uses: actions/cache@v4
+        with:
+          path: server/models
+          key: models-${{ hashFiles('server/src/embeddings/*.ts') }}
+      - name: Migrations
+        run: cd server && bun run db:migrate:deploy
+      - name: End-to-end tests
+        run: cd server && bun run test:e2e
+
+  # The production images still build (Dockerfile.api, Dockerfile.web). Nothing is pushed.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.api -t studybuddy-api .
+      - run: docker build -f Dockerfile.web -t studybuddy-web .

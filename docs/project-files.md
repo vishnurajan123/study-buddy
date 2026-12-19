@@ -33,7 +33,11 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `.gitattributes` | Makes git store files with Linux line endings (LF), so Windows CRLF does not create noisy diffs | No |
 | `.editorconfig` | Tells your editor: 2-space indent, LF line endings, UTF-8 | No |
 | `docker-compose.yml` | Starts **Postgres 19 with pgvector** (port 5433) and **Redis** (port 6379) in Docker: `docker compose up -d`. pgvector adds vector columns for the AI search (Phase 3); Redis is the store the job queue (BullMQ, Phase 3) needs. Data survives restarts in named volumes | When adding services |
-| `.github/workflows/ci.yml` | **CI** (Continuous Integration): on every push to GitHub, a GitHub server installs, typechecks, lints and tests the code. Like EAS Build running checks | Occasionally |
+| `.github/workflows/ci.yml` | **CI** (Continuous Integration): on every push to GitHub, a GitHub server installs, typechecks, lints, runs the unit tests and the client build; a second job runs the e2e tests against Postgres + Redis containers; a third builds both Docker images. Like EAS Build running checks | Occasionally |
+| `Dockerfile.api` | Recipe for the **API image** (Phase 7): Bun, server + core dependencies without dev tools, both AI models downloaded at build time, runs migrations then the API as a non-root user. Build from the repo root | When the server's runtime needs change |
+| `Dockerfile.web` | Recipe for the **web image**: builds Next.js with Bun, then copies only the "standalone" output into a small Node image. `API_URL` is read at run time | Rarely |
+| `.dockerignore` | What `docker build` never sees: `.env` files (secrets), `node_modules`, local models and uploads, tests, docs | Rarely |
+| `docker-compose.prod.yml` | The production images run locally, with the API held to 1 GB and 2 CPUs like the Railway trial: `docker compose -f docker-compose.prod.yml up -d --build`, site on :3100. Its own database, separate from dev | When testing a deploy |
 | `README.md` | How to set up and run the project, for humans | Yes, as things change |
 | `CLAUDE.md` | Project notes Claude reads at the start of each session | Yes, as things change |
 | `docs/project-files.md` | This file | When files are added or removed |
@@ -81,7 +85,7 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 
 | File | What it is for |
 | --- | --- |
-| `src/main.ts` | **Entry point**, the first file that runs. Creates the app, applies `configureApp`, listens on port 3001 |
+| `src/main.ts` | **Entry point**, the first file that runs. Creates the app (JSON log lines when `LOG_FORMAT=json`, set in the Docker image), applies `configureApp`, listens on port 3001 |
 | `src/app.setup.ts` | `configureApp(app)`: the validation pipe, the `/api` prefix, CORS for `localhost:3000`. Shared by `main.ts` and the e2e tests |
 | `src/app.module.ts` | Root module. Imports `ConfigModule` (loads `server/.env`), `DbModule`, `UsersModule`, `AuthModule`, `StorageModule` (uploaded files on the local disk under `STORAGE_DIR`, default `server/storage`), `DocumentsModule`; registers the global error filter |
 | `src/app.controller.ts` | Routes: `GET /api` returns the hello text, `GET /api/health` returns the health object. `@Public()`: no token needed |
@@ -89,6 +93,8 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | `src/db/schema.ts` | **Drizzle** table definitions: `users`, `documents`, `chunks`, `topics`, and from Phase 5 `cards`, `quizzes`, `questions`, `answers`, from Phase 6 `card_reviews`, `reviews` and `topics.mastery`, with their enums and CHECK constraints. Deleting a document removes everything made from it through `ON DELETE CASCADE` foreign keys (diagram in [phase-5-cards-quizzes.md](phase-5-cards-quizzes.md) 2.2). Drizzle is the library that turns TypeScript into SQL |
 | `src/db/db.module.ts` | Opens the database connection pool once; services get it with `@InjectDrizzle()`. Exports the `Database` type |
 | `src/db/create.ts` | `bun run db:create`: creates the `studybuddy` database if it does not exist |
+| `src/db/migrate.ts` | `bun run db:migrate:deploy`: applies new migrations with drizzle-orm's migrator (no dev tools needed). The Docker image runs it before the API starts |
+| `src/config/env.ts` (+ `env.spec.ts`) | Zod schema of every environment variable; `ConfigModule` checks it at start-up, so a missing or malformed value stops the app with a message naming it (never its value) |
 | `src/db/ping.ts` | `bun run db:ping`: connects to Postgres and prints its version, to prove `DATABASE_URL` is right |
 | `src/users/users.module.ts`, `users.service.ts` | Find and create users in the database. `toPublicUser()` is the only user shape that leaves the server (no password hash) |
 | `src/auth/auth.module.ts` | Sets up `@nestjs/authentication` (JWT signing with `JWT_SECRET`, password hashing, a **global guard**: every route needs a token unless `@Public()`) |
@@ -108,7 +114,10 @@ The `@Something` lines are **decorators**: labels Nest reads to learn what each 
 | `src/ingestion/reference-list.ts` | Spots reference lists (bibliographies) by counting DOIs, catalogue numbers, links, "Retrieved", years in brackets per 1,000 characters. Those chunks get no topic, so no cards or quiz questions, but chat can still find them. Tested in `reference-list.spec.ts` |
 | `src/ingestion/chunk.ts` | Splits pages into chunks of up to 480 tokens (measured with the model's tokenizer) with ~50 tokens of overlap, each with `pageStart`/`pageEnd` and `pageBreaks` (where in its text each next page starts) |
 | `src/embeddings/embeddings.module.ts`, `embedding.service.ts` | The local embedding model (bge-small-en-v1.5): `embed(texts)` gives 384 numbers per text; `tokenCounter()` for chunk sizes. Downloads the model into `server/models/` on first use |
-| `src/embeddings/reranker.service.ts` | The local reranker (mxbai-rerank-xsmall-v1): `score(question, texts)` reads the question with each excerpt and gives 0 to 1 for how well it answers. Also downloaded into `server/models/` (92 MB) on first use |
+| `src/embeddings/reranker.service.ts` | The local reranker (mxbai-rerank-xsmall-v1): `score(question, texts)` reads the question with each excerpt and gives 0 to 1 for how well it answers. Also downloaded into `server/models/` (92 MB) on first use. Scores one excerpt per model run (batch 1) |
+| `src/embeddings/session-options.ts` | How ONNX Runtime runs both models: memory arena off (`ONNX_MEMORY_ARENA=on` turns it back on), thread count = the container's CPU limit when there is one |
+| `src/embeddings/one-at-a-time.ts` (+ spec) | A promise-chain queue: only one model run in the process at a time (per embedding batch, per reranking call), so memory stays bounded and a chat waits for at most one batch |
+| `src/embeddings/download.ts` | `bun run models:download`: loads both models once so they are downloaded into `MODELS_DIR`. The API image runs it at build time |
 | `src/llm/llm.module.ts`, `llm.models.ts` | The language models (`@nestjs/ai`): Gemini, then Groq and OpenRouter as fallbacks, each only if its key is in `server/.env`; `chat` = the same with Groq first. Global `AiService` |
 | `src/topics/topics.module.ts`, `topics.service.ts` | Groups a document's chunks into 5 to 15 topics with one language-model call, then assigns every chunk to one topic |
 | `src/rag/rag.module.ts` | Phase 4 (RAG = find the relevant chunks, then answer from them only). Registers search and the chunks route |
@@ -243,7 +252,7 @@ Two Next.js ideas first:
 | `src/hooks/queries/use-topic.ts`, `use-cards.ts` | `useTopic(id)` (asks again every 2 s while cards are being made) and `useCards(topicId)` |
 | `src/hooks/queries/use-documents.ts` | `useDocuments()`: the user's documents, key `['documents']`. Asks again every 2 s while any document is processing (polling) |
 | `src/hooks/mutations/` | `use-login.ts`, `use-register.ts` (save the user in the cache, go to the next page), `use-logout.ts` (clear the cache, go to `/login`); `use-upload-document.ts`, `use-paste-notes.ts`, `use-rename-document.ts`, `use-delete-document.ts` (each refetches `['documents']` when it succeeds); `use-find-topics.ts` (POST /documents/:id/topics); `use-generate-cards.ts`, `use-create-card.ts`, `use-update-card.ts`, `use-delete-card.ts`, `use-report-card.ts`, which all refresh through `refresh-cards.ts` (the topic, its cards, the documents list, the review queue); `use-create-quiz.ts` (puts the new quiz in the cache and opens it), `use-submit-answer.ts` (writes the grade into the cached quiz) |
-| `src/lib/config.ts` | `API_URL` (where NestJS is) and `SESSION_COOKIE` (the cookie's name) |
+| `src/lib/config.ts` | `API_URL` (where NestJS is; the run-time `API_URL` variable first, then `NEXT_PUBLIC_API_URL` from `client/.env`) and `SESSION_COOKIE` (the cookie's name) |
 | `src/lib/check-upload.ts` | `checkUpload(file)`: wrong type, over 20 MB or empty, checked in the browser before uploading (the server checks again) |
 | `src/lib/next-path.ts` | `getNextPath()`: where to go after login (`?next=`), only if it is a path on this site |
 | `src/lib/to-paragraphs.ts` | `toParagraphs(text)`: splits an excerpt into paragraphs for display (Ask source panel, card source dialog) |
@@ -283,7 +292,7 @@ Import with the `@/` alias: `import { useMe } from '@/hooks/queries/use-me'`.
 | File | What it is for |
 | --- | --- |
 | `package.json` | Client dependencies and scripts: `dev`, `build`, `lint`, `typecheck` |
-| `next.config.ts` | Next.js settings. `transpilePackages: ['core']` lets Next compile `core`'s raw TypeScript. `cacheComponents` turns on the new caching and streaming model |
+| `next.config.ts` | Next.js settings. `transpilePackages: ['core']` lets Next compile `core`'s raw TypeScript. `cacheComponents` turns on the new caching and streaming model. `BUILD_STANDALONE=1` (set only in `Dockerfile.web`) adds `output: 'standalone'` for the Docker image |
 | `tsconfig.json` | TypeScript settings. `"@/*"` alias: `@/components/x` means `src/components/x` |
 | `.oxlintrc.json` | oxlint settings with the React, Next.js and accessibility (jsx-a11y) rule sets. Example: it warns when you use `<img>` instead of Next's `<Image>`, or forget `alt` text |
 | `next-env.d.ts` | Generated by Next so TypeScript understands Next-specific types. Do not edit |

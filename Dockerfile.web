@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+# The web image: the Next.js site and its proxy.ts. Build from the repo root:
+#   docker build -f Dockerfile.web -t studybuddy-web .
+#
+# Two stages: Bun installs and builds; the final image is plain Node with only Next's
+# "standalone" output (server.js + the node_modules files the pages use), not the whole install.
+
+# ---- build ----
+FROM oven/bun:1.4.5-slim AS build
+WORKDIR /app
+COPY package.json bun.lock bunfig.toml ./
+COPY core/package.json core/
+COPY server/package.json server/
+COPY client/package.json client/
+# devDependencies are needed to build (TypeScript, Tailwind).
+RUN bun install --frozen-lockfile --filter client --filter core
+COPY core core
+COPY client client
+# BUILD_STANDALONE: next.config.ts turns on output 'standalone' only for this build.
+ENV BUILD_STANDALONE=1 \
+    NEXT_TELEMETRY_DISABLED=1
+RUN cd client && bun run build
+
+# ---- run ----
+FROM node:24-slim
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+# The tracing root is the workspace root, so the server sits at client/server.js inside standalone.
+# static and public are not part of standalone (Next expects a CDN for them); server.js serves them
+# when they are copied next to it.
+COPY --from=build --chown=node:node /app/client/.next/standalone ./
+COPY --from=build --chown=node:node /app/client/.next/static ./client/.next/static
+COPY --from=build --chown=node:node /app/client/public ./client/public
+USER node
+EXPOSE 3000
+# API_URL (where the NestJS API is) is read at run time: set it in the host's settings.
+CMD ["node", "client/server.js"]

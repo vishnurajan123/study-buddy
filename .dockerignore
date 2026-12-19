@@ -1,0 +1,23 @@
+# What `docker build` never sends to the builder. Secrets first: .env files stay on this machine;
+# a deployed container gets its settings from the host's environment instead.
+**/.env
+**/.env.*
+!**/.env.example
+
+# Built or downloaded inside the image anyway, and large.
+**/node_modules
+**/.next
+server/models
+server/storage
+**/coverage
+**/*.tsbuildinfo
+
+# Not needed to build or run.
+.git
+.github
+docs
+**/*.md
+
+# Tests and the search evaluation (with its PDFs) are not part of the running app.
+server/test
+server/eval

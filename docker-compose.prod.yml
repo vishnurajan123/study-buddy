@@ -1,0 +1,72 @@
+# The production images, run on this machine: the same containers a host would run.
+# Used to test the Docker build and measure memory before deploying.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build      then open http://localhost:3100
+#   docker compose -f docker-compose.prod.yml down               (add -v to delete its data too)
+#
+# Separate from docker-compose.yml (development): its own project name, database and ports, so it
+# never touches your dev data. API keys and JWT_SECRET come from server/.env (env_file), read by
+# Docker on this machine; the values below replace the ones that point at localhost.
+name: studybuddy-prod
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg19-trixie
+    environment:
+      POSTGRES_USER: studybuddy
+      POSTGRES_PASSWORD: studybuddy # local test only; a host generates its own
+      POSTGRES_DB: studybuddy
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U studybuddy -d studybuddy']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: { context: ., dockerfile: Dockerfile.api }
+    env_file: server/.env
+    environment:
+      DATABASE_URL: postgresql://studybuddy:studybuddy@postgres:5432/studybuddy
+      REDIS_URL: redis://redis:6379
+      PORT: '3001'
+      WEB_ORIGIN: http://localhost:3100
+      MODELS_DIR: /app/server/models
+      STORAGE_DIR: /data/storage
+      QUEUE_PREFIX: prod
+      INGESTION_RECOVERY: 'on'
+      ONNX_MEMORY_ARENA: ${ONNX_MEMORY_ARENA:-off} # to compare: ONNX_MEMORY_ARENA=on docker compose ... up -d
+    volumes:
+      - storage:/data
+    # What a Railway trial service gets: 1 GB of memory and 2 vCPUs. Over the memory limit, Docker
+    # stops the container, as a host would: this is the test that the API fits.
+    mem_limit: 1g
+    cpus: 2
+    ports:
+      - '127.0.0.1:3101:3001' # only for measuring; the web container reaches it as http://api:3001
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  web:
+    build: { context: ., dockerfile: Dockerfile.web }
+    environment:
+      API_URL: http://api:3001
+    mem_limit: 1g
+    ports:
+      - '127.0.0.1:3100:3000'
+    depends_on:
+      - api
+
+volumes:
+  postgres-data:
+  storage:

@@ -5,6 +5,7 @@ import { LocalDisk, StorageModule } from '@nestjs/storage';
 import { resolve } from 'node:path';
 import { AppController } from './app.controller.ts';
 import { AppService } from './app.service.ts';
+import { envSchema } from './config/env.ts';
 import { AuthModule } from './auth/auth.module.ts';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.ts';
 import { DbModule } from './db/db.module.ts';
@@ -23,7 +24,8 @@ import { UsersModule } from './users/users.module.ts';
 @Module({
   imports: [
     // Loads server/.env into process.env and the injectable ConfigService.
-    ConfigModule.forRoot({ isGlobal: true }),
+    // validationSchema: every env variable checked at start-up (src/config/env.ts); a bad one stops the app.
+    ConfigModule.forRoot({ isGlobal: true, validationSchema: envSchema }),
     DbModule, // database connection (global)
     ClockModule, // the current time, replaceable in tests (global)
     UsersModule,

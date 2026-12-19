@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# The API image: NestJS run by Bun (no build step, Bun runs the TypeScript), with both local AI
+# models inside. Build from the repo root (the workspace needs core/ and the root lockfile):
+#   docker build -f Dockerfile.api -t studybuddy-api .
+#
+# Layers are ordered from "changes least" to "changes most", so a code change rebuilds only the
+# last layer: dependencies (bun.lock), then the models (~126 MB), then the code.
+FROM oven/bun:1.4.5-slim
+
+WORKDIR /app
+
+# 1. Dependencies of server and core only, without devDependencies (vitest, drizzle-kit, ...).
+#    Every workspace's package.json is copied because the lockfile lists all three.
+COPY package.json bun.lock bunfig.toml ./
+COPY core/package.json core/
+COPY server/package.json server/
+COPY client/package.json client/
+RUN bun install --frozen-lockfile --production --filter server --filter core
+
+# 2. The models, downloaded into the image while it is built: the API never fetches them at
+#    start-up. Only the files the download script imports are copied first, so this layer stays
+#    cached until the model code changes.
+ENV MODELS_DIR=/app/server/models
+COPY server/src/embeddings server/src/embeddings
+RUN cd server && bun src/embeddings/download.ts
+
+# 3. The code (.dockerignore keeps out .env files, node_modules, local models and uploads).
+COPY core core
+COPY server server
+
+# Uploaded files go to a volume mounted at /data (see docker-compose.prod.yml / the host's volume).
+RUN mkdir -p /data/storage && chown -R bun:bun /data /app/server/models
+ENV NODE_ENV=production \
+    LOG_FORMAT=json \
+    PORT=3001 \
+    STORAGE_DIR=/data/storage
+
+# Not root: if the API were ever tricked into running a command, it could not change the image.
+USER bun
+WORKDIR /app/server
+EXPOSE 3001
+
+# Migrations first; `exec` then replaces the shell with the API, so stop signals reach it directly.
+CMD ["sh", "-c", "bun src/db/migrate.ts && exec bun src/main.ts"]

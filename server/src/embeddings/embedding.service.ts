@@ -2,6 +2,8 @@ import { resolve } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { pipeline, type FeatureExtractionPipeline } from '@huggingface/transformers';
+import { oneAtATime } from './one-at-a-time.ts';
+import { onnxSessionOptions } from './session-options.ts';
 
 // Embeddings (SRS 8.1, FR-4): text -> a list of 384 numbers (a "vector") that captures its meaning.
 // Texts about the same idea get vectors that point the same way, even with different words
@@ -24,7 +26,11 @@ export const EMBEDDING_DIMENSIONS = 384;
 // bge models want this in front of a search *question* (not in front of the chunks). Phase 4 uses it.
 export const QUERY_PREFIX = 'Represent this sentence for searching relevant passages: ';
 
-const BATCH_SIZE = 16; // chunks per model call: bigger batches are faster, up to a point, and use more memory
+// Chunks per model call: bigger batches are faster, up to a point, and use more memory. Measured
+// 2026-12-19 in the API container (2 CPUs, arena off), 48 chunks of ~480 tokens: batch 16 peaked at
+// 596 MB, batch 8 at 446 MB. 16 stays: it fits, and the q8 model's results shift slightly with the
+// batch (see reranker.service.ts), so changing it would change every stored vector.
+const BATCH_SIZE = 4;
 
 @Injectable()
 export class EmbeddingService {
@@ -41,6 +47,7 @@ export class EmbeddingService {
       const model = await pipeline('feature-extraction', EMBEDDING_MODEL, {
         dtype: 'q8',
         cache_dir: resolve(this.config.get('MODELS_DIR', 'models')),
+        session_options: onnxSessionOptions(this.config), // threads + memory arena: see session-options.ts
       });
       this.logger.log(`Loaded ${EMBEDDING_MODEL} in ${Date.now() - started} ms`);
       return model;
@@ -65,7 +72,8 @@ export class EmbeddingService {
     const vectors: number[][] = [];
     for (let i = 0; i < texts.length; i += BATCH_SIZE) {
       // pooling 'cls': bge's vector for a text is the model's output at its first ([CLS]) token.
-      const output = await model(texts.slice(i, i + BATCH_SIZE), { pooling: 'cls', normalize: true });
+      // oneAtATime: one model run in the process at a time, to bound memory (see one-at-a-time.ts).
+      const output = await oneAtATime(() => model(texts.slice(i, i + BATCH_SIZE), { pooling: 'cls', normalize: true }));
       vectors.push(...(output.tolist() as number[][]));
     }
     return vectors;

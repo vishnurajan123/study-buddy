@@ -51,6 +51,17 @@ Open http://localhost:3000: you are sent to the login page. Create an account; y
 
 Auth endpoints (register, login, `/auth/me`) and how to try them with curl: [docs/phase-1-auth.md](docs/phase-1-auth.md).
 
+## Production build (Docker)
+
+Two images, built from the repo root: `Dockerfile.api` (NestJS on Bun, both AI models inside) and `Dockerfile.web` (Next.js standalone). To run them locally with the API held to 1 GB and 2 CPUs, as on the host:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build    # site on http://localhost:3100
+docker compose -f docker-compose.prod.yml down
+```
+
+It takes the API keys and `JWT_SECRET` from `server/.env`. The web container needs `API_URL` (where the API is) at run time. How the models were made to fit in 1 GB, with measurements: [docs/phase-7-quality-deploy.md](docs/phase-7-quality-deploy.md), step 4.
+
 ## Commands
 
 Run `bun install` at the root; run everything else inside the package folder.
@@ -62,6 +73,8 @@ Run `bun install` at the root; run everything else inside the package folder.
 | server | `bun run db:ping` | Check the Postgres connection |
 | server | `bun run eval` | Search evaluation: how often the right page is in the top 5 results (see `server/eval/README.md`) |
 | server | `bun run db:generate` / `db:migrate` | Drizzle migrations (from Phase 1) |
+| server | `bun run db:migrate:deploy` | Apply migrations without dev tools (the Docker image runs this) |
+| server | `bun run models:download` | Download both local AI models into `server/models` |
 | server | `bunx nest g module <name>` | Generate a NestJS module/controller/service |
 | client | `bun run dev` | Next.js on :3000 |
 | client | `bun run typecheck` / `lint` / `build` | tsc, oxlint (Next.js + React + a11y rules), production build |
