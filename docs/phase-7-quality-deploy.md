@@ -334,3 +334,30 @@ CPU (charged per vCPU-month) is close to zero when nobody uses the app, and volu
 ### 6.6 Sources (read 2026-12-19)
 
 docs.railway.com: `/reference/config-as-code`, `/infrastructure-as-code`, `/guides/dockerfiles`, `/guides/monorepo`, `/reference/variables`, `/networking/private-networking/how-it-works`, `/networking/private-networking/library-configuration`, `/reference/volumes`, `/databases/postgresql`, `/databases/redis`, `/reference/pricing/plans`, `/pricing/free-plan`, `/networking/domains/working-with-domains`, `/guides/cli`, `/cli/up`, `/cli/service`, `/cli/run`.
+
+### 6.7 What happened (2026-12-19)
+
+Deployed from this machine with the Railway CLI (5.91.2) instead of the dashboard. The CLI can create image services (`railway add --service postgres --image ... --variables ...`), volumes (`railway volume add --mount-path ...` after `railway service <name>` links the service), variables, the domain (`railway domain --service web --port 3000`) and the uploads (`railway up --service api --ci`, which streams the build log and returns once deployed). You created the account, logged in, and typed the model keys into the dashboard.
+
+**Live:** https://web-production-252bb66c.up.railway.app
+
+Problems on the way, and what they teach:
+
+- **A secret was printed.** `railway add --variables "POSTGRES_PASSWORD=..."` echoes every variable it sets, so the generated password appeared in the terminal output. Postgres had not stored any data yet (no volume attached), so the fix was simple: a new password through `railway variable set POSTGRES_PASSWORD --stdin` with all output discarded, then the volume, so the database initialised with the new one. `JWT_SECRET` went the same silent way from the start. Rule: secrets only through `--stdin`, never on a command line that a tool may echo.
+- **Git Bash rewrote a path.** `--mount-path /var/lib/postgresql` reached the CLI as a Windows path (Git Bash converts arguments that look like Unix paths when it starts a Windows program), and Railway answered "Mount path must start with a /". `MSYS_NO_PATHCONV=1` before the command turns that off.
+- **`railway volume --service X add` crashed the CLI** (a Rust panic). Linking the service first (`railway service postgres`), then `railway volume add --mount-path ...`, worked.
+
+Checked live, through the public site:
+
+| Check | Result |
+|---|---|
+| Build | Both images built on Railway, so the repo root is the build context (an open question in 6.3) |
+| First API start | Migrations, then the demo seed in 218 s, then the API. Gemini failed during the seed (quota, then 503) and Groq answered: the trial's outbound network reaches Groq |
+| Demo in a browser | Login box, Today (6 due, 4-day streak, weak topic at 20%, practice quiz waiting), refused delete, Review, a topic page, study mode, a quiz page: 18/19 (the miss was the script looking for a topic name from the local run) |
+| New account | A 10-page PDF ready in 7.0 s with 7 topics: the `/data` volume is writable with `RAILWAY_RUN_UID=0` (the other open question) |
+| Chat | First word in 3.3 s and 2.1 s; answers cite pages |
+| Railway metrics | API 555 MB of 1,024 MB, peak 0.57 of 2 vCPU; volume 38 MB of 500 MB |
+
+The web build logged `usePathname()` warnings for `/quizzes/[id]`, `/topics/[id]` and `/topics/[id]/study`. The build succeeded and all three pages work live, so they are left as they are.
+
+A test account (`live-check-...@example.com`, one document) from the upload check stays in the live database; the app has no account deletion.
