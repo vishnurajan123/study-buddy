@@ -361,3 +361,31 @@ Checked live, through the public site:
 The web build logged `usePathname()` warnings for `/quizzes/[id]`, `/topics/[id]` and `/topics/[id]/study`. The build succeeded and all three pages work live, so they are left as they are.
 
 A test account (`live-check-...@example.com`, one document) from the upload check stays in the live database; the app has no account deletion.
+
+## Step 7: README for reviewers
+
+The README was a setup guide; an employer opening the repo needs to see what the app does and why it can be trusted before they read how to run it. The new order: what it is and the live link, a demo GIF, what it does, screenshots, how it works (three Mermaid diagrams: the services, an upload, a question), "How it stays accurate" with the measured numbers and links to where each was measured, how it fits in 1 GB, live numbers, honest limits, the stack, links to every phase walkthrough, then the old setup half (First run, Docker, Commands).
+
+Two things worth learning from it:
+
+- **Mermaid diagrams are text.** GitHub draws a fenced ` ```mermaid ` block as a diagram, so the architecture lives in the README, changes in the same commit as the code, and needs no image editor. Labels with brackets or slashes must be quoted (`a["proxy.ts adds the token"]`).
+- **Every number carries its source.** Each row of the results table links to the phase doc where it was measured. Before committing, a separate checker re-read the sources (the docs and the code, not the README) and compared every claim.
+
+How the pictures were made: `docs/images/demo.gif` (22 frames, 0.7 MB) and the three screenshots were recorded from the live demo account with headless Edge driven over the Chrome DevTools Protocol, the same way as the browser tests: log in with "Try the demo", Today, ask a question and capture frames while the answer streams, open a page tag's source, flip a review card. Nothing was graded or answered, so the shared demo stays as seeded. The frames were turned into a GIF with `gifenc` (a small JavaScript GIF encoder: 256 colours per frame, which suits flat UI) in a scratch folder, not in the project. A practice-quiz frame was left out because its first question was ambiguous (1.5 vs 2.5 ATP per NADH depends on the shuttle), a known limit of generated questions (Phase 6 checkpoint: 8 of 10 clean).
+
+The first-run steps also gained the one thing a newcomer would trip on: the API refuses to start without a model key, so the README now says to add `GROQ_API_KEY`.
+
+## Step 8: checkpoint on the live URL
+
+The SRS checkpoint: "a friend can sign up on the live URL, upload a PDF and complete a review session without your help". A script played that friend in a fresh browser, through the UI only (no API shortcuts): the register form, the hidden file input on Documents (`DOM.setFileInputFiles`, the same change event a real file picker fires), the topics dialog, "Make cards", then Review: Show answer, Good, until the round summary.
+
+| Width | PDF | Ready | Cards | Review round | Whole journey |
+| --- | --- | --- | --- | --- | --- |
+| 1440 px | `Entropy.pdf` | 19 s after start | 6 cards, 3 s after "Make cards" | 6 graded, summary with topic mastery 94% | 34 s, 12/12 checks |
+| 375 px | `Photosynthesis.pdf` | 20 s after start | 3 cards, 13 s | 3 graded, summary | 43 s, 12/12 checks |
+
+The cards read correctly against the PDF (second law, Boltzmann formula, third law, each with its page). After the round, Today showed the new streak. No error screen appeared at any point.
+
+Result: **passed** 2026-12-19. The one part a script can't play is "without your help": a real person who has never seen the app should still try it once. Each run left a `live-check-...@example.com` account in the live database, like the step 6 check.
+
+Phase 7 is done.

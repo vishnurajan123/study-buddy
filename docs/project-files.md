@@ -41,6 +41,7 @@ Browser -> client (Next.js, :3000) -> GET /api/auth/me -> proxy.ts adds the toke
 | `README.md` | How to set up and run the project, for humans | Yes, as things change |
 | `CLAUDE.md` | Project notes Claude reads at the start of each session | Yes, as things change |
 | `docs/project-files.md` | This file | When files are added or removed |
+| `docs/images/` | The README's pictures: `demo.gif` (the live demo account: Today, a streamed cited answer and its source, a review card) and `today.png`, `ask.png`, `review.png`. Recorded from the live site (Phase 7 step 7) | Only when the screens change a lot |
 | `docs/sql/explain-review.sql` | A rerunnable EXPLAIN ANALYZE demo for Phase 6: generates 200,000 reviews in a transaction, compares query plans with and without the indexes, rolls back | No |
 | `Study-Buddy-SRS-and-Implementation-Plan.md` | Your spec and 12-week plan | Yours |
 
